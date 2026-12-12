@@ -1,0 +1,242 @@
+# Roadmap
+
+Each phase must deliver working code, unit and integration tests, updated
+architecture docs, reproducible build instructions, benchmarks where
+relevant, and documented limitations. A phase is complete only when its
+acceptance criteria are verified by tests that actually ran.
+
+Status legend: ✅ done · 🚧 in progress · ⬜ not started
+
+## Priorities
+
+The order below favours **depth in the trading core** over breadth:
+
+1. **Order book, matching and market data come first.** They are the core of
+   the system and the most relevant work for low-latency roles. Python, ML and
+   strategies come after the core loop works end to end. Live trading is
+   optional.
+2. **Start recording market data early.** Historical L2 crypto data is not
+   free and can't be recorded retroactively. Recording starts in Phase 4 and
+   runs continuously from then on, so backtests in Phase 8 have months of
+   data to use.
+3. **Crypto drives the order book work.** Coinbase provides L2 depth. Alpaca's
+   free plan provides IEX data only, with no depth, so the equities side
+   targets medium-frequency strategies on bars and quotes and is added later
+   (Phase 9).
+4. **Benchmark on real data.** Nasdaq ITCH (Phase 5) gives a realistic L3
+   workload instead of only synthetic order flow.
+5. **Linux is the source of truth for performance numbers.** Published
+   benchmarks come from the Zen 5 Linux machine using `perf` and hardware
+   counters. macOS is for development and secondary comparison.
+
+| #  | Phase                                         | Status |
+|----|-----------------------------------------------|--------|
+| 1  | Foundation and financial primitives           | ✅     |
+| 2  | Reference order book and matching engine      | ⬜     |
+| 3  | Optimized book/matching and Linux benchmarks  | ⬜     |
+| 4  | Coinbase market data and recorder             | ⬜     |
+| 5  | Nasdaq ITCH parser and L3 book                | ⬜     |
+| 6  | Event loop, deterministic replay, threading   | ⬜     |
+| 7  | OMS, portfolio and risk                       | ⬜     |
+| 8  | Simulated exchange and backtesting            | ⬜     |
+| 9  | Alpaca market data (US equities)              | ⬜     |
+| 10 | Python bindings and research tooling          | ⬜     |
+| 11 | Strategy research                             | ⬜     |
+| 12 | Paper trading                                 | ⬜     |
+| 13 | Optional live trading                         | ⬜     |
+
+**Portfolio checkpoints** (points where the project is worth presenting):
+after Phase 3 (published book/matching benchmarks), after Phase 5
+(real-data ITCH throughput and latency), and after Phase 8 (an end-to-end,
+deterministic backtest on self-recorded data).
+
+---
+
+## Phase 1: Foundation and financial primitives ✅
+
+- ✅ CMake + Ninja presets (debug, release, relwithdebinfo, asan, tsan), Conan 2 recipe, FetchContent fallback
+- ✅ Warnings-as-errors on GCC/Clang; ASan+UBSan and TSan presets
+- ✅ GitHub Actions: Linux GCC 14 / Clang 20, macOS Apple Clang, Conan job, format check
+- ✅ Strong IDs (`InstrumentId`, `OrderId`)
+- ✅ Checked int64/int128 arithmetic with explicit rounding modes
+- ✅ Fixed-point `Price`/`Quantity`/`Amount` (1e-9), `notional`, tick/lot rounding
+- ✅ Exact decimal parsing and formatting
+- ✅ Instrument metadata, validation and registry
+- ✅ Normalized market event types
+- ✅ Real and simulated clocks
+- ✅ Unit tests and baseline microbenchmarks
+
+**Acceptance:** all presets build warning-free and all tests pass under ASan/UBSan.
+Verified locally on macOS ARM64 with Apple Clang 17, Homebrew GCC 16 and
+Homebrew LLVM 21, and with the Conan path. Linux CI is configured but has not
+run yet; the first push to GitHub will exercise it.
+
+**Known limitations:**
+- No exchange trading calendar yet (sessions, holidays, early closes).
+  `SessionType` only distinguishes 24/7 from exchange-session instruments.
+- Value range is limited to ±9.2e9 units at 1e-9 precision (see architecture.md).
+- Instrument reference data isn't loaded from venues yet.
+- No per-currency money type. `Amount` is currency-agnostic, so callers must
+  track the currency.
+
+## Phase 2: Reference order book and matching engine ⬜
+
+Keep this phase tight: simple, obviously correct implementations that later
+phases are tested against.
+
+- L2 market-data book: snapshot and delta application, explicit invalid state,
+  best bid/offer, depth queries, crossed-book detection
+- Reference matching engine on standard containers: price-time priority;
+  limit, market, IOC and FOK orders; cancel, replace, partial fills; multiple instruments
+- Explicit invariants checked in debug builds (no crossed resting book,
+  FIFO within each level, quantity conservation)
+- Lifecycle tests for every transition, plus randomized tests with fixed seeds
+- Baseline benchmarks: latency distribution and throughput
+
+**Acceptance:** every order lifecycle transition is tested; randomized tests
+find no invariant violations over at least 10⁶ operations; a baseline benchmark
+report is committed.
+
+## Phase 3: Optimized book/matching and Linux benchmarks ⬜
+
+- Profile the reference engine first on Linux: `perf stat` / `perf record`,
+  cache misses, branch misses, instructions per cycle
+- Preallocated order pools, intrusive FIFO queues, and alternative
+  price-level indexing (dense array, sorted vector, hierarchical bitmap),
+  each measured rather than assumed faster
+- Differential tests against the Phase 2 reference engine
+- Benchmark methodology doc (`docs/benchmarking.md`): pinned cores, frequency
+  scaling, warm and cold cache, burst and sustained load
+- p50/p95/p99/p99.9/max across workloads on Zen 5 Linux, with Apple Silicon
+  as a secondary comparison; trade-offs documented
+
+**Acceptance:** differential tests pass for at least 10⁷ random operations;
+zero allocations on the hot path is verified by a test; the benchmark report
+includes hardware, OS, compiler, flags and measurement boundaries.
+
+## Phase 4: Coinbase market data and recorder ⬜
+
+Recording starts here and runs continuously from then on.
+
+- Coinbase Advanced Trade WebSocket adapter for L2 book and trades, built
+  strictly from the official documentation (channels, authentication,
+  sequencing, heartbeats)
+- Snapshot plus incremental synchronization, sequence-gap detection leading
+  to `BookResetEvent` and resync, reconnect with exponential backoff, and
+  stale-feed detection
+- Instrument reference data (tick size, lot size, minimums) loaded from the
+  venue's product endpoints rather than hardcoded
+- Versioned binary event log storing raw venue messages and normalized
+  events, with receive timestamps
+- `market_recorder` app: unattended 24/7 operation on a Raspberry Pi 5 or a
+  small VPS, with file rotation, disk-usage limits and a health log
+- Offline fixtures and parser tests. No orders are sent in this phase.
+
+**Acceptance:** parsers are tested from fixtures; simulated gaps and
+disconnects trigger reset and resync; the recorder runs unattended for at
+least 72 hours without data loss it can't detect; integration tests are
+opt-in.
+
+## Phase 5: Nasdaq ITCH parser and L3 book ⬜
+
+- Nasdaq TotalView-ITCH 5.0 binary parser, built from the official
+  specification and designed for zero copy and no allocation
+- L3 (order-level) book reconstruction: add, execute, cancel, delete, replace
+- End-to-end throughput and per-message latency on a full day of sample data
+- Free sample ITCH files have been published by Nasdaq. Verify current
+  availability and license terms before use, and never commit the data.
+
+**Acceptance:** parser tests use spec-derived fixtures; the reconstructed
+book passes consistency checks over a full day of data; a throughput and
+latency report on real data is published alongside the Phase 3 results.
+
+## Phase 6: Event loop, deterministic replay and threading model ⬜
+
+- Event loop and dispatcher driven by a `Clock`, with timers and scheduling
+- Replay of recorded event logs through `SimulatedClock`
+- Determinism test: identical input produces an identical output hash
+- Threading model: venue I/O threads feed the core through SPSC queues, with
+  core pinning. Compare run-to-completion against a pipelined design, with
+  benchmarks.
+- Document thread ownership and memory ordering for every queue
+
+**Acceptance:** replaying the same log twice produces identical hashes; the
+SPSC queue passes TSan and stress tests; a threading comparison report is
+committed.
+
+## Phase 7: OMS, portfolio and risk ⬜
+
+- Order state machine covering pending, ack, reject, partial and full fills,
+  cancel races, replace, duplicate reports, unknown status and reconciliation
+- Order intent kept separate from accepted orders and from execution reports;
+  unique client order IDs; persistent execution journal
+- Per-currency cash, positions, and realized and unrealized P&L
+- Pre-trade risk covering every limit in AGENTS.md, plus a kill switch. It
+  fails closed, and no order path can bypass it.
+- Simulated execution gateway; failure-injection tests
+
+**Acceptance:** every OMS transition and every risk rule is covered by a
+test; failure-injection tests show no lost or duplicated orders.
+
+## Phase 8: Simulated exchange and backtesting ⬜
+
+- Book replay (from Phase 4 recordings), quote replay and bar replay
+- Fee, slippage, latency and fill models; queue-position approximation
+- No look-ahead: orders never fill against data that arrived after submission
+- Reproducible reports: P&L, Sharpe, Sortino, max drawdown, turnover, fees,
+  exposure, and a buy-and-hold comparison
+- Limitations of simulated fills documented explicitly
+
+**Acceptance:** an end-to-end backtest on self-recorded Coinbase data is
+deterministic, and the look-ahead tests pass.
+
+## Phase 9: Alpaca market data (US equities) ⬜
+
+- Historical bars and quotes over REST; live WebSocket (IEX on the free plan)
+- US equity trading calendar: sessions, holidays, early closes and halts
+- Corporate actions and data adjustment semantics, handled or documented as unsupported
+- Built strictly from official documentation, with fixture-based tests
+
+**Acceptance:** equities bars and quotes replay through the Phase 8
+backtester, and session boundaries are respected.
+
+## Phase 10: Python bindings and research tooling ⬜
+
+- nanobind module exposing the core and the backtester, with batch APIs to
+  keep boundary overhead low
+- Conversion from event logs to Parquet; Polars and DuckDB research tooling
+- Chronological train, validation and test splits; walk-forward validation
+  utilities
+
+## Phase 11: Strategy research ⬜
+
+- Moving-average crossover, momentum, mean reversion, pairs trading,
+  volatility breakout, order-book imbalance, inventory-aware market making,
+  and optional ML signals
+- None is assumed profitable. Each comes with an out-of-sample evaluation net
+  of costs, and parameters are never tuned on the test set.
+
+## Phase 12: Paper trading ⬜
+
+- Alpaca paper execution; a local Coinbase paper simulator on live data
+- Reconciliation, monitoring, daily loss limit and emergency stop
+- Paper mode must be structurally unable to reach live endpoints
+- Disconnect and failure-injection tests
+
+## Phase 13: Optional live trading ⬜
+
+- Only after out-of-sample and paper validation, and after checking broker,
+  exchange and employer restrictions
+- Credential isolation, hard exposure and loss limits, explicit activation,
+  and shutdown and recovery tests
+
+---
+
+## Deferred (not scheduled)
+
+Revisit these once the core loop works end to end:
+
+- Kraken adapter and cross-exchange routing or arbitrage
+- Prometheus and Grafana monitoring (structured logs are enough until paper trading)
+- Options, futures, margin and leveraged products
+- Kernel-bypass networking experiments

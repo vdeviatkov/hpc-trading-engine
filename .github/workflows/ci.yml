@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: ${{ matrix.os }} / ${{ matrix.compiler }} / ${{ matrix.preset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux (primary platform)
+          - { os: ubuntu-24.04, compiler: gcc-14, cxx: g++-14, preset: debug }
+          - { os: ubuntu-24.04, compiler: gcc-14, cxx: g++-14, preset: release }
+          - { os: ubuntu-24.04, compiler: gcc-14, cxx: g++-14, preset: asan }
+          # Clang < 19 cannot use libstdc++'s <expected>; install a current LLVM.
+          - { os: ubuntu-24.04, compiler: clang-20, cxx: clang++-20, preset: release, llvm: 20 }
+          - { os: ubuntu-24.04, compiler: clang-20, cxx: clang++-20, preset: asan, llvm: 20 }
+          - { os: ubuntu-24.04, compiler: clang-20, cxx: clang++-20, preset: tsan, llvm: 20 }
+          # macOS ARM64 (secondary platform), Apple Clang
+          - { os: macos-15, compiler: apple-clang, cxx: clang++, preset: debug }
+          - { os: macos-15, compiler: apple-clang, cxx: clang++, preset: release }
+          - { os: macos-15, compiler: apple-clang, cxx: clang++, preset: asan }
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Install LLVM (Linux)
+        if: matrix.llvm
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh ${{ matrix.llvm }}
+
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/${{ matrix.preset }}/_deps
+          key: deps-${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.preset }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+      - name: Benchmark smoke test
+        if: matrix.preset == 'release'
+        run: ./build/release/benchmarks/hte_benchmarks --benchmark_min_time=0.01s
+
+  conan:
+    name: ubuntu-24.04 / gcc-14 / conan-release
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          pipx install conan
+          conan profile detect
+      - name: Conan install
+        run: conan install . --build=missing -s build_type=Release -c tools.cmake.cmaketoolchain:generator=Ninja
+      - name: Configure, build, test
+        run: |
+          cmake --preset conan-release -DHTE_WARNINGS_AS_ERRORS=ON -DHTE_FETCH_DEPENDENCIES=OFF
+          cmake --build --preset conan-release
+          ctest --preset conan-release --output-on-failure
+
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Pin the major version: clang-format output differs between releases.
+      - name: Install clang-format
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 21
+          sudo apt-get install -y clang-format-21
+      - name: Check formatting
+        run: |
+          find include src tests benchmarks -name '*.cpp' -o -name '*.hpp' \
+            | xargs clang-format-21 --dry-run --Werror

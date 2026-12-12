@@ -1,0 +1,33 @@
+# Build trees
+/build/
+/cmake-build-*/
+/out/
+
+# Conan-generated presets (machine-specific)
+CMakeUserPresets.json
+
+# Market data and research outputs: never commit (size, licensing)
+/data/
+/results/
+
+# Secrets — credentials must never be committed
+.env
+.env.*
+*.pem
+*.key
+configs/live.toml
+configs/*.local.toml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ipynb_checkpoints/
+
+# IDEs / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+compile_commands.json
+.cache/

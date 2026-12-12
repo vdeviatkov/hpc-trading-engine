@@ -1,0 +1,175 @@
+# Architecture
+
+This document describes subsystem boundaries and data flow. Sections marked
+**(planned)** describe the target design. They aren't implemented yet and may
+change as they are built.
+
+## Guiding principle
+
+Backtesting, paper trading and live trading run the **same** strategy, order
+management, risk and portfolio code. Only three things are swapped per mode:
+
+| Concern            | Backtest / replay            | Paper                                 | Live                          |
+|--------------------|------------------------------|---------------------------------------|-------------------------------|
+| Clock              | `SimulatedClock`             | `RealtimeClock`                       | `RealtimeClock`               |
+| Market data source | Recorded event log / files   | Venue WebSocket                       | Venue WebSocket               |
+| Execution gateway  | Simulated exchange           | Alpaca paper API / local simulator    | Alpaca live / Coinbase        |
+
+## Data flow (target)
+
+```
+             venue-specific                     normalized, venue-independent
+ ┌─────────────────────────────┐   ┌───────────────────────────────────────────────────────┐
+ │ Alpaca WS/REST   Coinbase WS│   │                                                       │
+ │        │              │     │   │  MarketEvent ──► Book builders (L1/L2) ──► Strategy   │
+ │        ▼              ▼     │   │      │                                       │        │
+ │  AlpacaAdapter  CoinbaseAdapter ─────►│                                  OrderIntent  │
+ │   (parse, sequence, resync) │   │      ▼                                       ▼        │
+ └─────────────────────────────┘   │  Recorder (raw + normalized)          Pre-trade risk  │
+                                   │                                              │        │
+ ┌─────────────────────────────┐   │                                              ▼        │
+ │ Execution gateways          │◄──┼──────────────────────────────────────── OMS          │
+ │ (simulated/paper/live)      │───┼──► ExecutionReport ─► OMS ─► Portfolio & accounting  │
+ └─────────────────────────────┘   └───────────────────────────────────────────────────────┘
+```
+
+Adapters are the only place venue protocol details exist. Everything right
+of the adapter boundary consumes normalized types from `include/hte/events/`.
+
+## Subsystems
+
+### Core primitives: `include/hte/core/`, `src/core/` (implemented, Phase 1)
+
+| Header            | Contents                                                                 |
+|-------------------|--------------------------------------------------------------------------|
+| `strong_id.hpp`   | `StrongId<Tag, Rep>`; `InstrumentId` (u32, dense), `OrderId` (u64). Default = invalid. |
+| `checked.hpp`     | `checked_add/sub/mul/div` on int64/int128 returning `std::expected`; `RoundingMode`. |
+| `fixed_point.hpp` | `FixedPoint<Tag>`; `Price`, `Quantity`, `Amount`; `notional()`, `round_to_increment()`. |
+| `decimal.hpp`     | Exact, allocation-free decimal parse (`parse_fixed<T>`) and format.      |
+| `time.hpp`        | `Timestamp` (UTC ns since epoch), `Duration`, `MonotonicTimestamp`.      |
+| `clock.hpp`       | `Clock` interface, `RealtimeClock`, `SimulatedClock`.                    |
+| `side.hpp`        | `Side`.                                                                  |
+
+**Fixed-point design.** All financial values are `int64` at a single
+engine-wide scale of 10⁻⁹:
+
+- One scale means `Price`, `Quantity` and `Amount` never carry mixed scales,
+  comparisons are integer compares, and the binary event format is simple.
+- 10⁻⁹ covers Alpaca fractional shares (up to 9 decimals), Coinbase crypto
+  increments (typically ≤ 8 decimals) and sub-penny equity prices.
+- Range: ±9,223,372,036.854775807 per value. That's enough for any equity or
+  major crypto price, for quantities up to ~9.2 billion units, and for
+  account balances up to ~9.2 billion in the quote currency.
+- `notional(price, qty)` multiplies through an `int128` intermediate. Only
+  the final rescaled result can overflow, and that is reported as an error.
+- `Price`, `Quantity` and `Amount` are distinct types. `Price + Quantity`
+  doesn't compile. Cross-type math is explicit (`notional`).
+- Operators `+ - +=` abort on overflow (fail closed). `checked_*` members
+  return `std::expected` for input-dependent paths.
+
+**Limitation:** assets needing more than ~9.2e9 units (e.g. some meme tokens)
+or more than 9 decimal places are out of scope. If needed later, add a
+wider representation; don't change the global scale silently.
+
+**Decimal parsing.** Venue data arrives as decimal strings (Coinbase) or JSON
+numbers (Alpaca). Both are parsed from their textual form, never via
+`double`. Values with more precision than 10⁻⁹ are rejected
+(`PrecisionLoss`) rather than rounded.
+
+### Clocks and time (implemented, Phase 1)
+
+- `Timestamp` is UTC nanoseconds since the Unix epoch (`std::chrono::sys_time<ns>`).
+  An epoch value in an optional field means "not provided by venue".
+- Engine logic reads time only from `Clock::now()`.
+- `SimulatedClock` is single-threaded and only moves forward. `advance_to`
+  rejects moving backwards. The backtest driver advances it to each event's
+  timestamp before dispatching the event.
+- `RealtimeClock` wraps `system_clock` and may step under NTP. Latency is
+  measured with `monotonic_now()` (`steady_clock`) instead. A TSC-based clock
+  may come in Phase 6.
+
+### Market reference data: `include/hte/market/` (implemented, Phase 1)
+
+- `InstrumentSpec` holds the venue-native symbol, venue, asset class,
+  base/quote asset, tick size, lot size, min quantity, min notional and
+  session type (`Continuous` for crypto, `ExchangeSessions` for US equities).
+- `validate(spec)`, `is_valid_price`, `is_valid_order_quantity`.
+- `InstrumentRegistry` assigns dense `InstrumentId`s, so per-instrument state
+  elsewhere can be flat arrays. It looks instruments up by `(Venue, symbol)`.
+  It is populated at startup and read-only afterwards.
+- The same pair on two venues (BTC-USD on Coinbase and on Alpaca) is two
+  instruments.
+- **Not yet implemented:** exchange trading calendars (NYSE/Nasdaq sessions,
+  holidays, early closes) and loading reference data from venue APIs.
+
+### Normalized events: `include/hte/events/` (implemented, Phase 1)
+
+- Every market event starts with an `EventHeader`: instrument, exchange time,
+  receive time and venue sequence.
+- Event types: `TradeEvent`, `QuoteEvent` (L1), `BookLevelUpdate` (L2
+  aggregated level: quantity 0 removes the level), `BookResetEvent` (marks a
+  book invalid until the snapshot completes), `BarEvent`,
+  `InstrumentStatusEvent`, and `TimerEvent`.
+- `MarketEvent` is a `std::variant` of the market event types.
+- All event types are trivially copyable fixed-size PODs. That lets them pass
+  through queues and into binary logs without serialization code.
+- L2 updates carry no order identity. L3 events (Nasdaq ITCH) will be added
+  as separate types, not shoehorned into L2.
+
+### Order books (planned: L2 and matching Phases 2–3, L3 Phase 5)
+
+- *Market-data books* reconstruct venue state (L1/L2) from normalized events.
+  They have an explicit invalid state after gaps or resets.
+- The *L3 book* reconstructs order-level state from Nasdaq ITCH. It uses
+  separate event types, since L2 feeds carry no order identity.
+- The *matching engine* simulates an exchange for backtests. It uses
+  price-time priority and supports limit, market, IOC and FOK orders,
+  cancel/replace and partial fills.
+- A reference implementation on standard containers comes first. The
+  optimized version (pools, intrusive FIFOs, cache-aware levels) is
+  differentially tested against it.
+
+### Venue adapters (planned: Coinbase Phase 4, Alpaca Phase 9)
+
+- `src/adapters/alpaca/`: US equities market data (IEX feed on free plans;
+  full SIP needs a paid subscription), paper and live execution.
+- `src/adapters/coinbase/`: Coinbase Advanced Trade WebSocket L2 and trades,
+  REST execution.
+- Each adapter owns parsing, sequence validation, snapshot sync, heartbeats,
+  reconnect with backoff, and stale-feed detection. All of it must be
+  implemented from official docs only.
+
+### OMS, risk, portfolio (planned, Phase 7)
+
+- The OMS separates *order intent*, *accepted orders* and *execution
+  reports*. It is an explicit state machine covering ambiguous submits,
+  cancel races and duplicate reports.
+- Risk is a mandatory gate before every gateway call: quantity, notional,
+  exposure, price bands, daily loss, rate limits, stale data and kill switch.
+  It fails closed.
+- The portfolio tracks per-currency cash, positions, and realized and
+  unrealized P&L, all in `Amount`/`Quantity`.
+
+### Recording, replay, backtesting, Python (planned: Phases 4, 6, 8, 10)
+
+- Versioned binary event logs record raw and normalized events. Replay feeds
+  them through a `SimulatedClock`, and determinism is checked by comparing
+  output hashes.
+- Python bindings (nanobind) expose the core for research.
+  Polars/DuckDB/Parquet handle datasets.
+
+## Threading model
+
+Phase 1 components are single-threaded value types, apart from
+`RealtimeClock` (stateless, thread-safe) and `InstrumentRegistry` (safe for
+concurrent reads once populated). The target live architecture is a
+run-to-completion core thread fed by SPSC queues from I/O threads. It will be
+designed and benchmarked in Phase 6.
+
+## Build layout
+
+- `hte_core`: static library (`hte::core`) with all Phase 1 code.
+- `hte_unit_tests`: GoogleTest suite, registered with CTest.
+- `hte_benchmarks`: Google Benchmark suite.
+- Dependencies are found with `find_package` (Conan 2 / system), falling
+  back to pinned, hash-verified FetchContent downloads (`cmake/Dependencies.cmake`).
