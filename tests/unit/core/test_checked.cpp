@@ -5,6 +5,7 @@
 #include <random>
 
 #include "hte/core/checked.hpp"
+#include "hte/core/random.hpp"
 
 namespace hte {
 namespace {
@@ -73,12 +74,10 @@ TEST(Checked, RoundingModes) {
 }
 
 TEST(Checked, RandomizedRoundingInvariants) {
-    std::mt19937_64 rng{42};
-    std::uniform_int_distribution<std::int64_t> num_dist(-1'000'000'000'000, 1'000'000'000'000);
-    std::uniform_int_distribution<std::int64_t> den_dist(-1'000'000, 1'000'000);
+    Rng rng{42};
     for (int i = 0; i < 100'000; ++i) {
-        const std::int64_t n = num_dist(rng);
-        std::int64_t d = den_dist(rng);
+        const std::int64_t n = uniform_int(rng, -1'000'000'000'000, 1'000'000'000'000);
+        std::int64_t d = uniform_int(rng, -1'000'000, 1'000'000);
         if (d == 0) {
             d = 1;
         }

@@ -116,8 +116,10 @@ Format with `clang-format` (version 21, matching CI) before committing:
 ## Performance work
 
 - Measure first: correctness and a baseline benchmark come before optimization.
-- Report p50/p95/p99/p99.9/max with hardware, OS, compiler, flags, workload and
-  measurement boundaries. **Never invent or extrapolate benchmark numbers.**
+- Follow `docs/benchmarking.md`. Report p50/p90/p99/p99.9/max with timer
+  resolution, hardware, OS, compiler, flags, workload and measurement
+  boundaries. Linux/Zen 5 is the reference platform. **Never invent or
+  extrapolate benchmark numbers.**
 - Keep in-process latency, OS networking latency and venue round-trip latency
   clearly separate.
 - Hot-path goals: no heap allocation, no blocking, no locks, no synchronous
@@ -126,6 +128,9 @@ Format with `clang-format` (version 21, matching CI) before committing:
 ## Testing
 
 - Every state transition in OMS, risk, books and matching gets a test.
-- Randomized/property tests use fixed seeds. Optimized implementations get
-  differential tests against the simple reference implementation.
+- Randomized/property tests use fixed seeds and `hte::uniform_int`
+  (`hte/core/random.hpp`), never `std::*_distribution`: those are
+  implementation-defined, so the same seed produces different streams on
+  libc++ and libstdc++. Optimized implementations get differential tests
+  against the simple reference implementation.
 - Sanitizer builds (`asan`, `tsan`) must stay green.

@@ -1,16 +1,17 @@
 #pragma once
 
 // Synthetic, seeded order-flow workloads shared by matching benchmarks.
-// Requests are generated up front so that generation cost is excluded from
-// measurements.
+// Requests are generated up front so generation cost is excluded from
+// measurements. Uses hte::uniform_int so a seed yields the *same* workload on
+// every platform (std distributions are implementation-defined).
 
-#include <algorithm>
 #include <cstdint>
-#include <random>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
+#include "hte/core/random.hpp"
 #include "hte/market/instrument.hpp"
 #include "hte/matching/orders.hpp"
 
@@ -55,10 +56,8 @@ struct MixedFlowConfig {
 };
 
 inline std::vector<Request> make_mixed_flow(const MixedFlowConfig& config) {
-    std::mt19937_64 rng{config.seed};
-    const auto pick = [&rng](int lo, int hi) {
-        return std::uniform_int_distribution<int>{lo, hi}(rng);
-    };
+    Rng rng{config.seed};
+    const auto pick = [&rng](int lo, int hi) { return uniform_int(rng, lo, hi); };
 
     std::vector<Request> requests;
     requests.reserve(config.count);

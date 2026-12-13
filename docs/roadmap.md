@@ -33,7 +33,7 @@ The order below favours **depth in the trading core** over breadth:
 |----|-----------------------------------------------|--------|
 | 1  | Foundation and financial primitives           | ✅     |
 | 2  | Reference order book and matching engine      | ✅     |
-| 3  | Optimized book/matching and Linux benchmarks  | ⬜     |
+| 3  | Optimized book/matching and Linux benchmarks  | ✅     |
 | 4  | Coinbase market data and recorder             | ⬜     |
 | 5  | Nasdaq ITCH parser and L3 book                | ⬜     |
 | 6  | Event loop, deterministic replay, threading   | ⬜     |
@@ -120,22 +120,56 @@ report is committed.
 - Benchmarks so far are macOS only, with 41.67 ns timer resolution for
   per-request latency.
 
-## Phase 3: Optimized book/matching and Linux benchmarks ⬜
+## Phase 3: Optimized book/matching and Linux benchmarks ✅
 
-- Profile the reference engine first on Linux: `perf stat` / `perf record`,
-  cache misses, branch misses, instructions per cycle
-- Preallocated order pools, intrusive FIFO queues, and alternative
-  price-level indexing (dense array, sorted vector, hierarchical bitmap),
-  each measured rather than assumed faster
-- Differential tests against the Phase 2 reference engine
-- Benchmark methodology doc (`docs/benchmarking.md`): pinned cores, frequency
-  scaling, warm and cold cache, burst and sustained load
-- p50/p95/p99/p99.9/max across workloads on Zen 5 Linux, with Apple Silicon
-  as a secondary comparison; trade-offs documented
+- ✅ Profiled the reference engine on Zen 5 Linux (`perf record`, hardware
+  counters). About 19% of cycles went to the allocator and 3.5 branch misses
+  per request.
+- ✅ `PooledMatchingEngine`: preallocated order and level pools, intrusive
+  FIFO lists, per-level running totals, flat sorted level vectors (best at
+  the back), and a fixed-capacity open-addressing `OrderIndex` with
+  backward-shift deletion. Deterministic `CapacityExceeded` rejection.
+- ✅ The lifecycle tests are typed and run against both engines (31 × 2).
+- ✅ Differential test against the reference engine: identical reports, book
+  state and depth. Order-index property test against `std::map` at full load.
+- ✅ Zero heap allocations on submit, cancel and replace, verified by a
+  dedicated test that replaces `operator new` and checks itself against the
+  reference engine.
+- ✅ Benchmark methodology ([benchmarking.md](benchmarking.md)): core pinning,
+  in-benchmark `perf_event_open` counters, an `rdtsc` latency timer with
+  documented resolution, and portable seeded workloads.
+- ✅ Results and measured trade-offs: [benchmarks/phase3.md](benchmarks/phase3.md)
+- ✅ Portable RNG (`hte/core/random.hpp`). Phase 2 workloads used
+  implementation-defined std distributions and differed between macOS and Linux.
 
-**Acceptance:** differential tests pass for at least 10⁷ random operations;
-zero allocations on the hot path is verified by a test; the benchmark report
-includes hardware, OS, compiler, flags and measurement boundaries.
+**Acceptance:** met.
+- The differential test passed **10⁸ random operations** (5 seeds × 20M) on
+  Linux; the default test run does 10⁶.
+- Mutation check: five injected bugs (amend total, scan boundary,
+  backward-shift condition, FIFO link, capacity check) were all caught.
+- Zero hot-path allocations verified.
+- The report includes hardware, OS, compiler, flags and measurement
+  boundaries.
+- All presets pass, including ASan/UBSan (Linux and macOS) and TSan, as do
+  GCC 13 (Linux), GCC 16 and LLVM 21.
+
+**Result (Zen 5):** mixed-flow throughput went from 25.1 to **46.5 M
+requests/s (1.85×)**. Cycles per request fell from 220 to 119, and per-request
+p50 from 60 to 40 ns, p99 from 90 to 60–70 ns, and p99.99 from about 490 to
+about 380 ns.
+
+**Known limitations:**
+- Only one level-index structure was implemented (a sorted vector). The
+  dense tick array and hierarchical bitmap are not done yet. The post-change
+  profile shows level lookup is now the top cost (19%), so it's the next
+  experiment.
+- Performance depends on capacity: at 1M orders the 32 MB index loses
+  locality and is slower than the reference engine. Size capacity to the
+  working set (details in the report).
+- `L2Book` is not optimized yet. That's deferred until it can be tuned on
+  real Coinbase deltas (Phase 4).
+- Latency timer resolution is about 10 ns on Zen 5. Boost was on and no cores
+  were isolated, so max latency is OS noise.
 
 ## Phase 4: Coinbase market data and recorder ⬜
 

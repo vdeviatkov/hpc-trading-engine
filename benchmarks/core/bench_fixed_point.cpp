@@ -14,6 +14,7 @@
 
 #include "hte/core/decimal.hpp"
 #include "hte/core/fixed_point.hpp"
+#include "hte/core/random.hpp"
 
 namespace {
 
@@ -22,13 +23,13 @@ using hte::Quantity;
 using hte::RoundingMode;
 
 std::vector<std::string> make_decimal_strings(std::size_t count) {
-    std::mt19937_64 rng{7};
-    std::uniform_int_distribution<std::int64_t> price_dist(1, 200'000'000'000'000);  // up to 200k
+    hte::Rng rng{7};
     std::vector<std::string> out;
     out.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         // Mimic venue strings: prices with 2..8 decimals.
-        const std::int64_t raw = price_dist(rng) / 10 * 10;
+        const std::int64_t raw =
+            hte::uniform_int<std::int64_t>(rng, 1, 200'000'000'000'000) / 10 * 10;
         out.push_back(hte::format_decimal(raw, 9));
     }
     return out;
@@ -46,7 +47,7 @@ void BM_ParseDecimal(benchmark::State& state) {
 BENCHMARK(BM_ParseDecimal);
 
 void BM_FormatDecimal(benchmark::State& state) {
-    std::mt19937_64 rng{11};
+    hte::Rng rng{11};
     std::array<std::int64_t, 4096> values{};
     for (auto& v : values) {
         v = static_cast<std::int64_t>(rng() >> 20);
@@ -64,13 +65,11 @@ BENCHMARK(BM_FormatDecimal);
 
 template <RoundingMode Mode>
 void BM_Notional(benchmark::State& state) {
-    std::mt19937_64 rng{3};
-    std::uniform_int_distribution<std::int64_t> price_dist(1, 100'000'000'000'000);
-    std::uniform_int_distribution<std::int64_t> qty_dist(1, 10'000'000'000);
+    hte::Rng rng{3};
     std::array<std::pair<Price, Quantity>, 4096> inputs{};
     for (auto& [p, q] : inputs) {
-        p = Price::from_raw(price_dist(rng));
-        q = Quantity::from_raw(qty_dist(rng));
+        p = Price::from_raw(hte::uniform_int<std::int64_t>(rng, 1, 100'000'000'000'000));
+        q = Quantity::from_raw(hte::uniform_int<std::int64_t>(rng, 1, 10'000'000'000));
     }
     std::size_t i = 0;
     for (auto _ : state) {

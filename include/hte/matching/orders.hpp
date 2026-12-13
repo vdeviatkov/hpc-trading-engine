@@ -56,6 +56,7 @@ enum class RejectReason : std::uint8_t {
     InvalidQuantity,     ///< Non-positive, below minimum or not a multiple of the lot size.
     InvalidTimeInForce,  ///< E.g. a good-till-cancel market order.
     UnknownOrder,        ///< Cancel/replace for an order that is not resting.
+    CapacityExceeded,    ///< Preallocated engine capacity (orders/levels) exhausted.
 };
 
 enum class CancelReason : std::uint8_t {

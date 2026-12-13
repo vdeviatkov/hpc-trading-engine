@@ -47,6 +47,8 @@ std::string_view to_string(RejectReason reason) noexcept {
             return "invalid time in force";
         case RejectReason::UnknownOrder:
             return "unknown order";
+        case RejectReason::CapacityExceeded:
+            return "engine capacity exceeded";
     }
     return "unknown";
 }

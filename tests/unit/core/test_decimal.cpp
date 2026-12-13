@@ -6,6 +6,7 @@
 #include <string>
 
 #include "hte/core/decimal.hpp"
+#include "hte/core/random.hpp"
 
 namespace hte {
 namespace {
@@ -129,12 +130,11 @@ TEST(FormatDecimal, ToStringForFixedPoint) {
 }
 
 TEST(Decimal, RandomizedRoundTrip) {
-    std::mt19937_64 rng{1234};
-    std::uniform_int_distribution<std::int64_t> dist(kMin, kMax);
-    std::uniform_int_distribution<int> decimals_dist(0, kMaxDecimalPlaces);
+    Rng rng{1234};
+    const auto any_value = [&rng] { return uniform_int(rng, kMin, kMax); };
     for (int i = 0; i < 200'000; ++i) {
-        const std::int64_t value = (i % 4 == 0) ? dist(rng) % 1'000'000'000'000 : dist(rng);
-        const int decimals = decimals_dist(rng);
+        const std::int64_t value = (i % 4 == 0) ? any_value() % 1'000'000'000'000 : any_value();
+        const int decimals = uniform_int(rng, 0, kMaxDecimalPlaces);
         const std::string text = format_decimal(value, decimals);
         const auto parsed = parse_decimal(text, decimals);
         ASSERT_TRUE(parsed.has_value()) << text << " decimals=" << decimals;

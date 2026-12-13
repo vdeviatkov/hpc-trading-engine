@@ -49,6 +49,7 @@ of the adapter boundary consumes normalized types from `include/hte/events/`.
 | `time.hpp`        | `Timestamp` (UTC ns since epoch), `Duration`, `MonotonicTimestamp`.      |
 | `clock.hpp`       | `Clock` interface, `RealtimeClock`, `SimulatedClock`.                    |
 | `side.hpp`        | `Side`.                                                                  |
+| `random.hpp`      | `Rng` and portable `uniform_int` (same stream on every standard library). |
 
 **Fixed-point design.** All financial values are `int64` at a single
 engine-wide scale of 10⁻⁹:
@@ -135,7 +136,7 @@ numbers (Alpaca). Both are parsed from their textual form, never via
 - Reference implementation: one `std::map` per side. Phase 3 variants are
   tested against it.
 
-### Matching engine: `include/hte/matching/` (reference implemented, Phase 2)
+### Matching engine: `include/hte/matching/` (reference: Phase 2; pooled: Phase 3)
 
 - `ReferenceMatchingEngine` is the core of a simulated exchange for
   backtests and the local paper simulator. It is not used in live trading.
@@ -159,6 +160,18 @@ numbers (Alpaca). Both are parsed from their textual form, never via
 - Correctness tooling: `find_invariant_violation()`, plus a randomized
   differential test against an independent linear-scan matcher
   (`tests/unit/matching/naive_matcher.hpp`).
+- `PooledMatchingEngine` (Phase 3) has the same semantics and reports, plus
+  one extra reject reason, `CapacityExceeded`. All memory is preallocated
+  (order pool, level pool, fixed-capacity open-addressing `OrderIndex`,
+  reserved per-side level vectors), so submit, cancel and replace never
+  allocate. Levels are intrusive FIFOs with running totals. Each side is a
+  flat vector sorted with the best price at the back. Capacity
+  (`max_orders`, `max_levels_per_side`) is fixed at construction and affects
+  performance: size it to the working set (see `docs/benchmarks/phase3.md`).
+- Testing strategy:
+  - The naive matcher is the oracle for the reference engine.
+  - The reference engine is the oracle for the pooled engine.
+  - Lifecycle tests are typed and run against every implementation.
 
 ### Venue adapters (planned: Coinbase Phase 4, Alpaca Phase 9)
 

@@ -7,6 +7,7 @@
 #include <random>
 #include <vector>
 
+#include "hte/core/random.hpp"
 #include "hte/orderbook/l2_book.hpp"
 
 namespace {
@@ -39,16 +40,15 @@ L2Book make_book(int levels) {
 /// Deltas concentrated near the touch (as in real feeds): updates of
 /// existing levels, ~20% removals and re-adds, across `levels` levels per side.
 std::vector<BookLevelUpdate> make_deltas(int levels, std::size_t count) {
-    std::mt19937_64 rng{99};
-    std::geometric_distribution<int> distance{0.3};  // mostly near the touch
-    std::uniform_int_distribution<int> coin{0, 9};
+    Rng rng{99};
+    const auto coin = [&rng] { return uniform_int(rng, 0, 9); };
     std::vector<BookLevelUpdate> deltas;
     deltas.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
-        const Side side = coin(rng) < 5 ? Side::Buy : Side::Sell;
-        const int level = 1 + (distance(rng) % levels);
+        const Side side = coin() < 5 ? Side::Buy : Side::Sell;
+        const int level = 1 + (geometric_half(rng) % levels);  // mostly near the touch
         const std::int64_t ticks = side == Side::Buy ? kMidTicks - level : kMidTicks + level;
-        const std::int64_t qty = coin(rng) < 2 ? 0 : (1 + coin(rng)) * 100'000'000;
+        const std::int64_t qty = coin() < 2 ? 0 : (1 + coin()) * 100'000'000;
         deltas.push_back(BookLevelUpdate{.header = kHeader,
                                          .price = Price::from_raw(ticks * kTick),
                                          .quantity = Quantity::from_raw(qty),

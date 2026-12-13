@@ -42,6 +42,7 @@ add_library(hte_core
     src/core/decimal.cpp
     src/market/instrument.cpp
     src/market/instrument_registry.cpp
+    src/matching/pooled_matching_engine.cpp
     src/matching/reference_matching_engine.cpp
     src/orderbook/l2_book.cpp)
 add_library(hte::core ALIAS hte_core)

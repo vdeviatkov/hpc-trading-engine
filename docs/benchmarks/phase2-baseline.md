@@ -1,5 +1,12 @@
 # Phase 2 baseline: reference L2 book and matching engine
 
+> **Superseded for cross-platform comparison.** The workload here was
+> generated with `std::uniform_int_distribution`, whose output differs between
+> libc++ and libstdc++, so these macOS numbers used a different order flow
+> than later Linux runs. Phase 3 switched to the portable
+> `hte::uniform_int`. For current reference-engine numbers on identical
+> workloads, see [phase3.md](phase3.md).
+
 **Purpose:** a reference point for the Phase 3 optimizations. These numbers
 come from the deliberately simple `std::map` / `std::list` implementations.
 They are **not** a performance claim.
