@@ -60,6 +60,7 @@ TEST(MarketEvents, HeaderOfVariant) {
                                         .side = Side::Sell,
                                         .kind = BookUpdateKind::Delta});
     events.emplace_back(BookResetEvent{.header = header(3, 40)});
+    events.emplace_back(BookSnapshotEndEvent{.header = header(5, 45)});
     events.emplace_back(
         InstrumentStatusEvent{.header = header(4, 50), .status = TradingStatus::Halted});
 
@@ -67,7 +68,8 @@ TEST(MarketEvents, HeaderOfVariant) {
     EXPECT_EQ(header_of(events[1]).instrument, InstrumentId{0});
     EXPECT_EQ(header_of(events[2]).instrument, InstrumentId{2});
     EXPECT_EQ(to_unix_nanos(header_of(events[3]).receive_time), 40);
-    EXPECT_EQ(header_of(events[4]).instrument, InstrumentId{4});
+    EXPECT_EQ(header_of(events[4]).instrument, InstrumentId{5});
+    EXPECT_EQ(header_of(events[5]).instrument, InstrumentId{4});
 }
 
 TEST(MarketEvents, TriviallyCopyableRoundTripThroughBytes) {

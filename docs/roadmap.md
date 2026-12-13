@@ -32,7 +32,7 @@ The order below favours **depth in the trading core** over breadth:
 | #  | Phase                                         | Status |
 |----|-----------------------------------------------|--------|
 | 1  | Foundation and financial primitives           | ✅     |
-| 2  | Reference order book and matching engine      | ⬜     |
+| 2  | Reference order book and matching engine      | ✅     |
 | 3  | Optimized book/matching and Linux benchmarks  | ⬜     |
 | 4  | Coinbase market data and recorder             | ⬜     |
 | 5  | Nasdaq ITCH parser and L3 book                | ⬜     |
@@ -79,23 +79,46 @@ run yet; the first push to GitHub will exercise it.
 - No per-currency money type. `Amount` is currency-agnostic, so callers must
   track the currency.
 
-## Phase 2: Reference order book and matching engine ⬜
+## Phase 2: Reference order book and matching engine ✅
 
-Keep this phase tight: simple, obviously correct implementations that later
-phases are tested against.
+- ✅ L2 market-data book (`L2Book`): explicit state machine (awaiting
+  snapshot, snapshotting, valid, invalid), snapshot and delta application,
+  fail-closed on malformed input, best bid/offer, depth, crossed-book
+  detection, last receive time
+- ✅ `BookSnapshotEndEvent` added to normalized events (an empty snapshot needs an explicit end)
+- ✅ Reference matching engine (`ReferenceMatchingEngine`): price-time
+  priority; limit and market orders; GTC, IOC and FOK; cancel; replace
+  (priority kept only for same price and non-increasing quantity; a crossing
+  replace executes); partial fills; multiple instruments; tick, lot and
+  minimum validation
+- ✅ `find_invariant_violation()`: no crossed resting book, no empty levels,
+  positive leaves, index consistent with books
+- ✅ Lifecycle tests for every request type and outcome (31 matching and 17 L2 book tests)
+- ✅ Randomized differential test against an independent naive matcher:
+  10⁶ operations (5 seeds × 200k), identical report streams required,
+  invariants and per-order quantity conservation checked
+- ✅ Baseline benchmarks and report: [benchmarks/phase2-baseline.md](benchmarks/phase2-baseline.md)
 
-- L2 market-data book: snapshot and delta application, explicit invalid state,
-  best bid/offer, depth queries, crossed-book detection
-- Reference matching engine on standard containers: price-time priority;
-  limit, market, IOC and FOK orders; cancel, replace, partial fills; multiple instruments
-- Explicit invariants checked in debug builds (no crossed resting book,
-  FIFO within each level, quantity conservation)
-- Lifecycle tests for every transition, plus randomized tests with fixed seeds
-- Baseline benchmarks: latency distribution and throughput
-
-**Acceptance:** every order lifecycle transition is tested; randomized tests
-find no invariant violations over at least 10⁶ operations; a baseline benchmark
+**Acceptance:** met. Every order lifecycle transition is tested. The
+randomized differential test finds no divergence or invariant violation over
+10⁶ operations. It was mutation-checked: four injected bugs (LIFO queue, the
+priority-retention boundary, FOK sufficiency off-by-one, wrong trade price)
+were each detected within 100 operations. All presets pass, including ASan,
+UBSan and TSan, as do Homebrew GCC 16 and LLVM 21. A baseline benchmark
 report is committed.
+
+**Known limitations:**
+- No self-trade prevention (orders carry no owner/account yet).
+- Order ids are unique only among *resting* orders. Reuse of completed ids
+  is accepted, and preventing it is the OMS's job.
+- No stop orders, iceberg/hidden quantity, post-only, minimum quantity or
+  auctions.
+- The engine has no clock. Timestamps and latency are added by the
+  simulated exchange (Phase 8).
+- `L2Book` does not validate tick alignment of venue prices (it trusts the
+  venue). Sequence-gap detection is the adapter's job (Phase 4).
+- Benchmarks so far are macOS only, with 41.67 ns timer resolution for
+  per-request latency.
 
 ## Phase 3: Optimized book/matching and Linux benchmarks ⬜
 

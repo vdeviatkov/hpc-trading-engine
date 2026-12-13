@@ -107,27 +107,58 @@ numbers (Alpaca). Both are parsed from their textual form, never via
 - Every market event starts with an `EventHeader`: instrument, exchange time,
   receive time and venue sequence.
 - Event types: `TradeEvent`, `QuoteEvent` (L1), `BookLevelUpdate` (L2
-  aggregated level: quantity 0 removes the level), `BookResetEvent` (marks a
-  book invalid until the snapshot completes), `BarEvent`,
-  `InstrumentStatusEvent`, and `TimerEvent`.
+  aggregated level: quantity 0 removes the level), `BookResetEvent` and
+  `BookSnapshotEndEvent` (bracket a snapshot; the book is invalid in
+  between), `BarEvent`, `InstrumentStatusEvent`, and `TimerEvent`.
 - `MarketEvent` is a `std::variant` of the market event types.
 - All event types are trivially copyable fixed-size PODs. That lets them pass
   through queues and into binary logs without serialization code.
 - L2 updates carry no order identity. L3 events (Nasdaq ITCH) will be added
   as separate types, not shoehorned into L2.
 
-### Order books (planned: L2 and matching Phases 2–3, L3 Phase 5)
+### Order books: `include/hte/orderbook/` (L2 implemented, Phase 2; L3 planned, Phase 5)
 
-- *Market-data books* reconstruct venue state (L1/L2) from normalized events.
-  They have an explicit invalid state after gaps or resets.
-- The *L3 book* reconstructs order-level state from Nasdaq ITCH. It uses
-  separate event types, since L2 feeds carry no order identity.
-- The *matching engine* simulates an exchange for backtests. It uses
-  price-time priority and supports limit, market, IOC and FOK orders,
-  cancel/replace and partial fills.
-- A reference implementation on standard containers comes first. The
-  optimized version (pools, intrusive FIFOs, cache-aware levels) is
-  differentially tested against it.
+- `L2Book` reconstructs one instrument's aggregated price levels from
+  normalized events (`BookResetEvent`, `BookLevelUpdate`,
+  `BookSnapshotEndEvent`).
+  - States: AwaitingSnapshot → Snapshotting → Valid, and Invalid on any error
+    or after `invalidate()`. Only a new snapshot recovers an Invalid book.
+  - Fails closed: wrong instrument, a non-positive price, a negative quantity,
+    a delta before the snapshot ends, or snapshot data outside a snapshot all
+    move the book to Invalid.
+  - A crossed or locked book stays Valid (some venues publish it
+    transiently) but is not `is_tradable()`.
+  - Sequence numbers, checksums and resubscription stay in adapters, which
+    call `invalidate()` or start a new snapshot.
+- The *L3 book* (Phase 5) will reconstruct order-level state from Nasdaq
+  ITCH. It uses separate event types, since L2 feeds carry no order identity.
+- Reference implementation: one `std::map` per side. Phase 3 variants are
+  tested against it.
+
+### Matching engine: `include/hte/matching/` (reference implemented, Phase 2)
+
+- `ReferenceMatchingEngine` is the core of a simulated exchange for
+  backtests and the local paper simulator. It is not used in live trading.
+- Requests: `NewOrder` (limit or market; GTC, IOC or FOK), cancel by
+  `OrderId`, and `ReplaceOrder` (new price and new leaves quantity).
+- Reports (`MatchEvent` variant), appended to a caller-owned vector:
+  - A valid new order produces `OrderAccepted`, then zero or more
+    `TradeExecuted`, then at most one `OrderCanceled{Expired}`.
+  - A rejected request produces a single `OrderRejected`, `CancelRejected` or
+    `ReplaceRejected` and changes no state.
+- Semantics:
+  - Price-time priority; trades execute at the resting price.
+  - Market orders never rest, and GTC market orders are rejected.
+  - FOK checks executable liquidity before trading.
+  - Replace keeps priority only for the same price with a non-increasing
+    quantity. Otherwise the order is re-sequenced and may execute
+    immediately.
+- Data structures: price → `std::list` FIFO per side, plus a hash index
+  from `OrderId` to its list position. It is deterministic because the
+  unordered containers are only used for lookup, never iterated.
+- Correctness tooling: `find_invariant_violation()`, plus a randomized
+  differential test against an independent linear-scan matcher
+  (`tests/unit/matching/naive_matcher.hpp`).
 
 ### Venue adapters (planned: Coinbase Phase 4, Alpaca Phase 9)
 
@@ -160,7 +191,8 @@ numbers (Alpaca). Both are parsed from their textual form, never via
 
 ## Threading model
 
-Phase 1 components are single-threaded value types, apart from
+Implemented components are single-threaded (`L2Book` and the matching
+engine have a single owner thread), apart from
 `RealtimeClock` (stateless, thread-safe) and `InstrumentRegistry` (safe for
 concurrent reads once populated). The target live architecture is a
 run-to-completion core thread fed by SPSC queues from I/O threads. It will be
@@ -168,7 +200,7 @@ designed and benchmarked in Phase 6.
 
 ## Build layout
 
-- `hte_core`: static library (`hte::core`) with all Phase 1 code.
+- `hte_core`: static library (`hte::core`) with all implemented subsystems.
 - `hte_unit_tests`: GoogleTest suite, registered with CTest.
 - `hte_benchmarks`: Google Benchmark suite.
 - Dependencies are found with `find_package` (Conan 2 / system), falling

@@ -1,6 +1,12 @@
 # Per-target compiler configuration. Warnings are applied to project targets
 # only, never to third-party code.
 
+include(CheckCXXCompilerFlag)
+# GCC reports omitted designated-initializer fields via -Wextra; Clang needs
+# this flag (Clang 19+), otherwise such code builds on macOS but fails in CI.
+check_cxx_compiler_flag(-Wmissing-designated-field-initializers
+                        HTE_HAS_WMISSING_DESIGNATED_FIELD_INITIALIZERS)
+
 function(hte_configure_target target)
     if(MSVC)
         message(FATAL_ERROR "MSVC is not supported; use GCC or Clang")
@@ -20,6 +26,10 @@ function(hte_configure_target target)
         -Wdouble-promotion
         -Wimplicit-fallthrough
         -Wformat=2)
+
+    if(HTE_HAS_WMISSING_DESIGNATED_FIELD_INITIALIZERS)
+        target_compile_options(${target} PRIVATE -Wmissing-designated-field-initializers)
+    endif()
 
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_compile_options(${target} PRIVATE

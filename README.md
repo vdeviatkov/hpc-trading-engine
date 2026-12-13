@@ -12,9 +12,10 @@ The project has three goals:
 3. Optional automated trading with strict risk controls. Live trading is off
    by default.
 
-> **Status: Phase 1 (foundation) complete.** Financial primitives, instruments,
-> normalized events and clocks are implemented and tested. Nothing connects to
-> a venue yet. See [docs/roadmap.md](docs/roadmap.md).
+> **Status: Phase 2 complete.** Financial primitives, instruments, normalized
+> events, clocks, a reference L2 market-data book and a reference
+> price-time-priority matching engine are implemented and tested. Nothing
+> connects to a venue yet. See [docs/roadmap.md](docs/roadmap.md).
 >
 > No strategy in this repository is claimed to be profitable. This is not
 > financial advice.
@@ -29,6 +30,8 @@ The project has three goals:
 | Instruments | Tick, lot, min size and session metadata, validation, and a dense-id registry keyed by (venue, symbol) |
 | Events | Normalized trade, quote, L2 level, book reset, bar, status and timer events (trivially copyable PODs) |
 | Clocks | `RealtimeClock` for live and `SimulatedClock` (monotonic, manually advanced) for deterministic backtests |
+| L2 book | Snapshot and delta reconstruction with an explicit validity state machine that fails closed; best bid/offer, depth, crossed-book detection |
+| Matching engine | Reference price-time-priority engine: limit and market orders, GTC/IOC/FOK, cancel, replace, partial fills, multiple instruments. Differentially tested against a naive oracle over 10⁶ random operations |
 
 ## Architecture
 
@@ -141,21 +144,27 @@ cmake --preset release && cmake --build --preset release
 ./build/release/benchmarks/hte_benchmarks
 ```
 
-Phase 1 baseline: Apple M4 Max, macOS 26, Apple Clang 17, `-O3`, median of
-3 repetitions. This is a single-machine reference point, not a performance claim.
+Baselines on an Apple M4 Max (macOS 26, Apple Clang 17, `-O3`, median of 5
+repetitions). These are single-machine reference points for later
+optimization, not performance claims. Linux/Zen 5 numbers come in Phase 3.
 
-| Benchmark | Time / op |
-|-----------|-----------|
+| Benchmark | Result |
+|-----------|--------|
 | `parse_decimal` (venue price string → int64) | 20.2 ns |
-| `format_decimal` | 12.7 ns |
-| `notional` (price × qty, truncating) | 3.4 ns |
 | `notional` (price × qty, half-even) | 9.9 ns |
-| `Price::checked_add` | 1.2 ns |
+| L2 book: apply delta (100 levels per side) | 24.3 ns |
+| Matching: passive add + cancel (100 levels) | 50.0 ns per request |
+| Matching: mixed order flow, sustained | 23.6 M requests/s |
+| Matching: mixed flow per-request p50 / p99.9 / max | 42 ns / 125 ns / 14.3 µs |
+
+Methodology, workloads and caveats are in
+[docs/benchmarks/phase2-baseline.md](docs/benchmarks/phase2-baseline.md).
+The per-request timer on Apple Silicon has 41.67 ns resolution.
 
 ## Repository layout
 
 ```
-include/hte/      public headers (core/, market/, events/)
+include/hte/      public headers (core/, market/, events/, orderbook/, matching/)
 src/              implementation
 tests/unit/       GoogleTest unit tests
 benchmarks/       Google Benchmark microbenchmarks

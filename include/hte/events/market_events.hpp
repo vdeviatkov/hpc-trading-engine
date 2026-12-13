@@ -69,8 +69,8 @@ enum class BookUpdateKind : std::uint8_t {
 
 /// Aggregated price-level (L2) update: the total quantity resting at `price`
 /// on `side` is now `quantity`. Zero quantity removes the level.
-/// Snapshots are delivered as a sequence of Snapshot updates; the adapter
-/// emits a BookResetEvent first. L2 data contains no individual orders.
+/// A snapshot is delivered as BookResetEvent, then zero or more Snapshot
+/// updates, then BookSnapshotEndEvent. L2 data contains no individual orders.
 struct BookLevelUpdate {
     EventHeader header;
     Price price;
@@ -79,9 +79,17 @@ struct BookLevelUpdate {
     BookUpdateKind kind{BookUpdateKind::Delta};
 };
 
-/// Clears the local book for an instrument, e.g. before a snapshot or after a
-/// detected sequence gap. Until the next snapshot completes the book is invalid.
+/// Clears the local book for an instrument and starts a snapshot, e.g. on
+/// (re)subscription or after a detected sequence gap. The book is not valid
+/// until the matching BookSnapshotEndEvent.
 struct BookResetEvent {
+    EventHeader header;
+};
+
+/// Marks the end of a snapshot started by BookResetEvent. An explicit marker
+/// is required: an empty snapshot is otherwise indistinguishable from one
+/// still in progress.
+struct BookSnapshotEndEvent {
     EventHeader header;
 };
 
@@ -125,8 +133,8 @@ struct InstrumentStatusEvent {
     TradingStatus status{TradingStatus::Unknown};
 };
 
-using MarketEvent = std::variant<TradeEvent, QuoteEvent, BookLevelUpdate, BookResetEvent, BarEvent,
-                                 InstrumentStatusEvent>;
+using MarketEvent = std::variant<TradeEvent, QuoteEvent, BookLevelUpdate, BookResetEvent,
+                                 BookSnapshotEndEvent, BarEvent, InstrumentStatusEvent>;
 
 [[nodiscard]] constexpr const EventHeader& header_of(const MarketEvent& event) noexcept {
     return std::visit([](const auto& e) -> const EventHeader& { return e.header; }, event);
@@ -143,6 +151,7 @@ static_assert(std::is_trivially_copyable_v<TradeEvent>);
 static_assert(std::is_trivially_copyable_v<QuoteEvent>);
 static_assert(std::is_trivially_copyable_v<BookLevelUpdate>);
 static_assert(std::is_trivially_copyable_v<BookResetEvent>);
+static_assert(std::is_trivially_copyable_v<BookSnapshotEndEvent>);
 static_assert(std::is_trivially_copyable_v<BarEvent>);
 static_assert(std::is_trivially_copyable_v<InstrumentStatusEvent>);
 static_assert(std::is_trivially_copyable_v<TimerEvent>);
