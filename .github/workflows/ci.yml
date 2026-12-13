@@ -37,9 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Ninja (Linux)
+      - name: Install Ninja, Boost, OpenSSL (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-dev libssl-dev
 
       - name: Install LLVM (Linux)
         if: matrix.llvm
@@ -47,9 +47,9 @@ jobs:
           wget -q https://apt.llvm.org/llvm.sh
           sudo bash llvm.sh ${{ matrix.llvm }}
 
-      - name: Install Ninja (macOS)
+      - name: Install Ninja, Boost, OpenSSL (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja
+        run: brew install ninja boost openssl@3
 
       - name: Cache fetched dependencies
         uses: actions/cache@v4

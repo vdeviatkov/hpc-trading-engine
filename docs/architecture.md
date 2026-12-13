@@ -173,15 +173,55 @@ numbers (Alpaca). Both are parsed from their textual form, never via
   - The reference engine is the oracle for the pooled engine.
   - Lifecycle tests are typed and run against every implementation.
 
-### Venue adapters (planned: Coinbase Phase 4, Alpaca Phase 9)
+### Venue adapters: `include/hte/adapters/` (Coinbase market data: Phase 4; Alpaca: Phase 9)
 
-- `src/adapters/alpaca/`: US equities market data (IEX feed on free plans;
-  full SIP needs a paid subscription), paper and live execution.
-- `src/adapters/coinbase/`: Coinbase Advanced Trade WebSocket L2 and trades,
-  REST execution.
-- Each adapter owns parsing, sequence validation, snapshot sync, heartbeats,
-  reconnect with backoff, and stale-feed detection. All of it must be
-  implemented from official docs only.
+Adapters are split so that protocol logic is testable offline:
+
+- **Protocol and normalization** (`hte_coinbase`, simdjson, no networking):
+  - `coinbase::FeedHandler` turns raw venue messages into normalized
+    `MarketEvent`s and owns sequence validation and snapshot
+    synchronization. On a gap, reordering or malformed data it fails
+    closed: books reset and the caller reconnects.
+  - `coinbase::parse_product()` turns REST reference data into an
+    `InstrumentSpec`.
+  - Details, sources and observed venue behaviour are in
+    [adapters/coinbase.md](adapters/coinbase.md).
+- **Transport** (`hte_net`, Boost.Beast and OpenSSL, optional via
+  `HTE_BUILD_NETWORK`):
+  - `net::WebSocketClient` is a TLS WebSocket with a stale-feed timeout,
+    reconnects with exponential backoff and jitter, and a periodic tick.
+  - `net::https_get` does a blocking GET with a hard deadline.
+  - Both use TLS 1.2+, peer and hostname verification, and SNI.
+- Alpaca (`src/adapters/alpaca/`, Phase 9): US equities market data (IEX
+  feed on free plans; full SIP needs a paid subscription), paper and live
+  execution.
+- Every adapter must be implemented from official documentation only.
+
+### Event log: `include/hte/data/` (Phase 4)
+
+- A versioned, append-only binary format (`event_log.hpp`): a 64-byte
+  header, then records of raw venue messages, normalized events, instrument
+  definitions and annotations (connect, disconnect, gap, subscribe).
+- Every record carries its own CRC-32C, so readers detect corruption and stop
+  cleanly at a truncated tail (crash or power loss).
+- Normalized events and instruments use an explicit little-endian
+  field-by-field encoding (`event_codec.hpp`), independent of struct layout.
+  Any encoding change bumps the format version.
+- Writers never overwrite existing files, and write errors are sticky so
+  callers can fail closed.
+- **Determinism contract:** re-normalizing a file's raw messages with a
+  fresh `FeedHandler`, resetting at the recorded connect and disconnect
+  annotations, reproduces the recorded normalized events byte for byte.
+  `hte_log_inspect --verify-replay` checks this.
+
+### Applications: `apps/` (Phase 4)
+
+- `hte_market_recorder` records Coinbase level2, trades and heartbeats.
+  Rotation forces a reconnect, so every file is self-contained. A disk
+  budget and any write error make it fail closed. Runbook:
+  [operations/market_recorder.md](operations/market_recorder.md).
+- `hte_log_inspect` verifies integrity, summarizes a file, checks replay
+  determinism and rebuilds the books.
 
 ### OMS, risk, portfolio (planned, Phase 7)
 
@@ -194,18 +234,21 @@ numbers (Alpaca). Both are parsed from their textual form, never via
 - The portfolio tracks per-currency cash, positions, and realized and
   unrealized P&L, all in `Amount`/`Quantity`.
 
-### Recording, replay, backtesting, Python (planned: Phases 4, 6, 8, 10)
+### Replay, backtesting, Python (planned: Phases 6, 8, 10)
 
-- Versioned binary event logs record raw and normalized events. Replay feeds
-  them through a `SimulatedClock`, and determinism is checked by comparing
-  output hashes.
+- Replay will feed recorded event logs through a `SimulatedClock`, with
+  determinism checked by comparing output hashes. Recording itself is done
+  (Phase 4).
 - Python bindings (nanobind) expose the core for research.
   Polars/DuckDB/Parquet handle datasets.
 
 ## Threading model
 
-Implemented components are single-threaded (`L2Book` and the matching
-engine have a single owner thread), apart from
+Implemented components are single-threaded (`L2Book`, the matching engines
+and the feed handler have a single owner thread). The recorder runs network
+I/O, normalization and file writes on one thread (one `io_context`), which
+is sufficient at the tens to hundreds of messages per second it sees. The
+exceptions are
 `RealtimeClock` (stateless, thread-safe) and `InstrumentRegistry` (safe for
 concurrent reads once populated). The target live architecture is a
 run-to-completion core thread fed by SPSC queues from I/O threads. It will be
@@ -213,7 +256,13 @@ designed and benchmarked in Phase 6.
 
 ## Build layout
 
-- `hte_core`: static library (`hte::core`) with all implemented subsystems.
+- `hte_core` (`hte::core`): primitives, instruments, events, books,
+  matching engines and the event log. No third-party dependencies.
+- `hte_coinbase` (`hte::coinbase`): Coinbase protocol and normalization
+  (simdjson).
+- `hte_net` (`hte::net`): TLS WebSocket and HTTPS clients (Boost.Beast and
+  OpenSSL; only when `HTE_BUILD_NETWORK=ON`).
+- `apps/`: `hte_market_recorder` (needs `hte_net`) and `hte_log_inspect`.
 - `hte_unit_tests`: GoogleTest suite, registered with CTest.
 - `hte_benchmarks`: Google Benchmark suite.
 - Dependencies are found with `find_package` (Conan 2 / system), falling

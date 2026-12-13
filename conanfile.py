@@ -6,7 +6,7 @@ Usage (see README for details):
     cmake --build --preset conan-release
     ctest --preset conan-release
 
-Versions must match cmake/Dependencies.cmake.
+Versions must match cmake/Dependencies.cmake (except Boost; see below).
 """
 
 from conan import ConanFile
@@ -17,8 +17,15 @@ class HpcTradingEngineConan(ConanFile):
     name = "hpc-trading-engine"
     settings = "os", "compiler", "build_type", "arch"
     generators = "CMakeToolchain", "CMakeDeps"
+    # Only Boost.Asio/Beast (header-only) are used.
+    default_options = {"boost/*:header_only": True}
 
     def requirements(self):
+        self.requires("simdjson/5.1.1")
+        # Networking (HTE_BUILD_NETWORK). Conan Center's newest Boost is
+        # 1.91; any Boost >= 1.83 works (the FetchContent fallback pins 1.92).
+        self.requires("boost/1.91.0")
+        self.requires("openssl/[>=3.0 <4]")
         self.test_requires("gtest/1.17.0")
         self.test_requires("benchmark/1.9.4")
 

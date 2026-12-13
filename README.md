@@ -12,11 +12,12 @@ The project has three goals:
 3. Optional automated trading with strict risk controls. Live trading is off
    by default.
 
-> **Status: Phase 3 complete.** Financial primitives, instruments, normalized
-> events, clocks, an L2 market-data book, a reference matching engine and an
-> allocation-free optimized matching engine are implemented, differentially
-> tested and benchmarked on Zen 5 Linux. Nothing connects to a venue yet. See
-> [docs/roadmap.md](docs/roadmap.md).
+> **Status: Phase 4 nearly complete.** Live Coinbase market data (level2
+> order book and trades) is normalized, recorded to checksummed event logs
+> and verified to replay deterministically. What remains is a 72-hour
+> unattended soak run. Phases 1–3 (financial primitives, order books, and
+> reference and allocation-free matching engines benchmarked on Zen 5) are
+> complete. No orders are ever sent. See [docs/roadmap.md](docs/roadmap.md).
 >
 > No strategy in this repository is claimed to be profitable. This is not
 > financial advice.
@@ -31,6 +32,8 @@ The project has three goals:
 | Instruments | Tick, lot, min size and session metadata, validation, and a dense-id registry keyed by (venue, symbol) |
 | Events | Normalized trade, quote, L2 level, book reset, bar, status and timer events (trivially copyable PODs) |
 | Clocks | `RealtimeClock` for live and `SimulatedClock` (monotonic, manually advanced) for deterministic backtests |
+| Coinbase market data | Level2 and trades from `wss://advanced-trade-ws.coinbase.com`, normalized with per-connection sequence checks; books reset and resync on any gap or malformed data. Reference data comes from the venue's REST API. See [docs/adapters/coinbase.md](docs/adapters/coinbase.md) |
+| Recorder | `hte_market_recorder`: raw and normalized events to a versioned binary log with per-record CRC-32C, self-contained rotated files, disk budget, health log. `hte_log_inspect --verify-replay` proves byte-identical re-normalization. See [docs/operations/market_recorder.md](docs/operations/market_recorder.md) |
 | L2 book | Snapshot and delta reconstruction with an explicit validity state machine that fails closed; best bid/offer, depth, crossed-book detection |
 | Matching engines | Price-time priority: limit and market orders, GTC/IOC/FOK, cancel, replace, partial fills, multiple instruments. A simple **reference** engine, plus a **pooled** engine (preallocated pools, intrusive FIFOs, open-addressing index) that makes **zero heap allocations** on the hot path and is differentially tested against the reference over 10⁸ random operations |
 
@@ -90,8 +93,12 @@ Details are in [docs/architecture.md](docs/architecture.md).
 
 ## Building
 
-Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 19+
-or Apple Clang 17+). Primary platform is Linux x86-64; macOS ARM64 is also supported.
+Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 13+, Clang 19+
+or Apple Clang 17+). For live connectivity you also need Boost ≥ 1.83
+(headers) and OpenSSL 3: `apt install libboost-dev libssl-dev` or
+`brew install boost openssl@3`. Without a system Boost, CMake fetches a
+pinned release; `-DHTE_BUILD_NETWORK=OFF` skips networking. Primary platform
+is Linux x86-64; macOS ARM64 is also supported.
 
 ### Quick start (dependencies fetched automatically)
 
@@ -137,6 +144,8 @@ ctest --preset conan-release
 | `HTE_SANITIZE` | empty | e.g. `address,undefined` or `thread` |
 | `HTE_NATIVE_ARCH` | OFF | `-march=native` / `-mcpu=native` |
 | `HTE_FETCH_DEPENDENCIES` | ON | Allow FetchContent fallback |
+| `HTE_BUILD_NETWORK` | ON | Live connectivity and recorder (Boost.Beast + OpenSSL) |
+| `HTE_ENABLE_NETWORK_TESTS` | OFF | Register the live Coinbase record-and-replay test |
 
 ## Benchmarks
 
@@ -164,7 +173,9 @@ included. These are in-process engine numbers only (no networking).
 ## Repository layout
 
 ```
-include/hte/      public headers (core/, market/, events/, orderbook/, matching/)
+include/hte/      public headers (core/, market/, events/, orderbook/, matching/,
+                  data/, adapters/, net/)
+apps/             hte_market_recorder, hte_log_inspect
 src/              implementation
 tests/unit/       GoogleTest unit tests
 benchmarks/       Google Benchmark microbenchmarks

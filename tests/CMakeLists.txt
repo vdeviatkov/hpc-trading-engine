@@ -6,6 +6,10 @@ add_executable(hte_unit_tests
     unit/core/test_fixed_point.cpp
     unit/core/test_decimal.cpp
     unit/core/test_clock.cpp
+    unit/core/test_time.cpp
+    unit/data/test_event_log.cpp
+    unit/adapters/test_coinbase_products.cpp
+    unit/adapters/test_coinbase_feed_handler.cpp
     unit/market/test_instrument.cpp
     unit/market/test_instrument_registry.cpp
     unit/events/test_market_events.cpp
@@ -15,7 +19,7 @@ add_executable(hte_unit_tests
     unit/matching/test_matching_differential.cpp
     unit/matching/test_pooled_matching_engine.cpp)
 
-target_link_libraries(hte_unit_tests PRIVATE hte::core GTest::gtest_main)
+target_link_libraries(hte_unit_tests PRIVATE hte::coinbase GTest::gtest_main)
 hte_configure_target(hte_unit_tests)
 gtest_discover_tests(hte_unit_tests DISCOVERY_MODE PRE_TEST)
 
@@ -26,4 +30,17 @@ if(NOT HTE_SANITIZE)
     target_link_libraries(hte_alloc_tests PRIVATE hte::core GTest::gtest_main)
     hte_configure_target(hte_alloc_tests)
     gtest_discover_tests(hte_alloc_tests DISCOVERY_MODE PRE_TEST)
+endif()
+
+# Opt-in live integration test: records ~20 s of public Coinbase market data
+# and verifies the log replays deterministically. Needs network access.
+option(HTE_ENABLE_NETWORK_TESTS "Register tests that connect to live venues" OFF)
+if(HTE_ENABLE_NETWORK_TESTS AND HTE_BUILD_NETWORK)
+    add_test(NAME LiveCoinbaseRecordAndReplay
+        COMMAND ${CMAKE_COMMAND}
+            -DRECORDER=$<TARGET_FILE:hte_market_recorder>
+            -DINSPECT=$<TARGET_FILE:hte_log_inspect>
+            -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/live_recording
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/live_coinbase.cmake)
+    set_tests_properties(LiveCoinbaseRecordAndReplay PROPERTIES LABELS network TIMEOUT 120)
 endif()

@@ -34,7 +34,7 @@ The order below favours **depth in the trading core** over breadth:
 | 1  | Foundation and financial primitives           | ✅     |
 | 2  | Reference order book and matching engine      | ✅     |
 | 3  | Optimized book/matching and Linux benchmarks  | ✅     |
-| 4  | Coinbase market data and recorder             | ⬜     |
+| 4  | Coinbase market data and recorder             | 🚧     |
 | 5  | Nasdaq ITCH parser and L3 book                | ⬜     |
 | 6  | Event loop, deterministic replay, threading   | ⬜     |
 | 7  | OMS, portfolio and risk                       | ⬜     |
@@ -171,28 +171,86 @@ about 380 ns.
 - Latency timer resolution is about 10 ns on Zen 5. Boost was on and no cores
   were isolated, so max latency is OS noise.
 
-## Phase 4: Coinbase market data and recorder ⬜
+## Phase 4: Coinbase market data and recorder 🚧
 
-Recording starts here and runs continuously from then on.
+Everything is implemented and verified except the 72-hour unattended soak
+run, which has to happen on an always-on machine.
 
-- Coinbase Advanced Trade WebSocket adapter for L2 book and trades, built
-  strictly from the official documentation (channels, authentication,
-  sequencing, heartbeats)
-- Snapshot plus incremental synchronization, sequence-gap detection leading
-  to `BookResetEvent` and resync, reconnect with exponential backoff, and
-  stale-feed detection
-- Instrument reference data (tick size, lot size, minimums) loaded from the
-  venue's product endpoints rather than hardcoded
-- Versioned binary event log storing raw venue messages and normalized
-  events, with receive timestamps
-- `market_recorder` app: unattended 24/7 operation on a Raspberry Pi 5 or a
-  small VPS, with file rotation, disk-usage limits and a health log
-- Offline fixtures and parser tests. No orders are sent in this phase.
+- ✅ Protocol implemented strictly from official docs (WebSocket overview,
+  channels, rate limits, AsyncAPI spec, Get Public Product). Sources and
+  observed behaviour are in [adapters/coinbase.md](adapters/coinbase.md).
+- ✅ `coinbase::FeedHandler`:
+  - level2 snapshot and updates go to Reset, levels and SnapshotEnd, then
+    Delta updates;
+  - trades are emitted with the aggressor inverted from the documented maker
+    side; snapshot trades are skipped;
+  - per-connection `sequence_num` validation;
+  - fails closed: books reset and the recorder reconnects on a gap,
+    reordering, malformed data or a venue error.
+- ✅ Reference data loaded from the venue (`parse_product`), never hardcoded.
+- ✅ TLS WebSocket client: verified TLS 1.2+, stale-feed timeout,
+  exponential backoff with jitter, graceful stop. HTTPS client with a hard
+  deadline (async I/O, because Beast ignores timeouts on synchronous
+  operations).
+- ✅ Versioned binary event log with per-record CRC-32C, truncation and
+  corruption detection, no overwrite, and an explicit little-endian codec.
+- ✅ `hte_market_recorder`: raw-first recording, normalized events,
+  annotations, self-contained rotated files, disk budget, fail-closed on
+  write errors, health log, SIGINT/SIGTERM.
+- ✅ `hte_log_inspect --verify-replay`: re-normalizes the raw stream and
+  requires byte-identical normalized events.
+- ✅ Offline tests from synthetic, schema-shaped fixtures (no recorded venue
+  data committed):
+  - RFC 3339 parsing; CRC-32C vectors;
+  - codec round trips;
+  - every truncation point and every flipped byte detected;
+  - product parsing; feed-handler semantics;
+  - gap, reorder and disconnect leading to reset and resync, driven through
+    real `L2Book`s.
+- ✅ Opt-in live integration test (`-DHTE_ENABLE_NETWORK_TESTS=ON`, label
+  `network`).
+- ⬜ **72-hour unattended run** on the Linux machine (see below).
 
-**Acceptance:** parsers are tested from fixtures; simulated gaps and
-disconnects trigger reset and resync; the recorder runs unattended for at
-least 72 hours without data loss it can't detect; integration tests are
-opt-in.
+**Verified so far (2026-12-13):**
+- **Live recordings:**
+  - macOS: 45 s, 150 s (with 2 rotations, i.e. reconnects), plus an ASan+UBSan
+    run.
+  - Linux: 30 s.
+  - BTC-USD, ETH-USD and SOL-USD synchronized from snapshots, books valid and
+    uncrossed, **0 sequence gaps**.
+  - Every file replays **deterministically**, e.g. 92,292 of 92,292 normalized
+    events reproduced from 2,265 raw messages.
+- **Mutation check:** five injected feed-handler bugs (no sequence check,
+  aggressor not inverted, no reset on gap, snapshot trades emitted, updates
+  before snapshot applied) were all caught.
+- **Builds and tests:**
+  - 199 tests pass on Apple Clang, GCC 16, LLVM 21, GCC 13 (Linux, with the
+    fetched Boost) and the Conan path.
+  - ASan/UBSan and TSan pass (197; the allocation tests are excluded under
+    sanitizers).
+- **Empirical protocol finding:** `sequence_num` is per connection across all
+  channels, starting at 0. This settles a contradiction between two official
+  doc pages.
+
+**Remaining acceptance item:** run the recorder unattended for at least 72
+hours and confirm with `hte_log_inspect --verify-replay` that every file is
+intact. Every disconnect or gap must appear as an annotation (i.e. no loss
+it can't detect).
+
+**Known limitations:**
+- Single-threaded recorder (fine at about 50 msg/s; the threading design is
+  Phase 6).
+- Each rotation or reconnect leaves a short coverage gap (about 1 s),
+  annotated in the log.
+- No book checksum exists in this feed. Integrity relies on sequence
+  continuity and snapshot resync.
+- Recordings aren't compressed (about 5 GB/day for three products with
+  defaults).
+- Live behaviour under real outages (stale timeout, venue disconnects) has
+  only been exercised through forced reconnects. The soak run will cover
+  real ones.
+- `L2Book` optimization on real deltas, planned for this phase, is deferred
+  until the soak data exists.
 
 ## Phase 5: Nasdaq ITCH parser and L3 book ⬜
 

@@ -13,6 +13,8 @@ option(HTE_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(HTE_BUILD_BENCHMARKS "Build microbenchmarks" ${PROJECT_IS_TOP_LEVEL})
 option(HTE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(HTE_NATIVE_ARCH "Optimize for the build machine's CPU (-march/-mcpu=native)" OFF)
+option(HTE_BUILD_NETWORK
+       "Build live venue connectivity and apps (requires Boost.Beast and OpenSSL)" ON)
 option(HTE_FETCH_DEPENDENCIES
        "Download missing third-party dependencies with FetchContent" ON)
 set(HTE_SANITIZE "" CACHE STRING
@@ -40,6 +42,10 @@ include(Dependencies)
 add_library(hte_core
     src/core/clock.cpp
     src/core/decimal.cpp
+    src/core/time.cpp
+    src/data/crc32c.cpp
+    src/data/event_codec.cpp
+    src/data/event_log.cpp
     src/market/instrument.cpp
     src/market/instrument_registry.cpp
     src/matching/pooled_matching_engine.cpp
@@ -53,6 +59,31 @@ target_include_directories(hte_core
         $<INSTALL_INTERFACE:include>)
 target_compile_features(hte_core PUBLIC cxx_std_23)
 hte_configure_target(hte_core)
+
+# ---------------------------------------------------------------------------
+# Venue adapters (protocol parsing and normalization; no networking)
+# ---------------------------------------------------------------------------
+add_library(hte_coinbase
+    src/adapters/coinbase/coinbase_feed_handler.cpp
+    src/adapters/coinbase/coinbase_products.cpp
+    src/adapters/coinbase/coinbase_protocol.cpp)
+add_library(hte::coinbase ALIAS hte_coinbase)
+target_link_libraries(hte_coinbase PUBLIC hte::core PRIVATE simdjson::simdjson)
+hte_configure_target(hte_coinbase)
+
+# ---------------------------------------------------------------------------
+# Networking (TLS WebSocket / HTTPS clients) and applications
+# ---------------------------------------------------------------------------
+if(HTE_BUILD_NETWORK)
+    add_library(hte_net
+        src/net/https_client.cpp
+        src/net/websocket_client.cpp)
+    add_library(hte::net ALIAS hte_net)
+    target_link_libraries(hte_net PUBLIC hte::core PRIVATE hte_net_deps)
+    hte_configure_target(hte_net)
+endif()
+
+add_subdirectory(apps)
 
 # ---------------------------------------------------------------------------
 # Tests and benchmarks
