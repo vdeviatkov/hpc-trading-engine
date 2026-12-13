@@ -117,7 +117,7 @@ numbers (Alpaca). Both are parsed from their textual form, never via
 - L2 updates carry no order identity. L3 events (Nasdaq ITCH) will be added
   as separate types, not shoehorned into L2.
 
-### Order books: `include/hte/orderbook/` (L2 implemented, Phase 2; L3 planned, Phase 5)
+### Order books: `include/hte/orderbook/` (L2: Phase 2; ITCH L3: Phase 5, see below)
 
 - `L2Book` reconstructs one instrument's aggregated price levels from
   normalized events (`BookResetEvent`, `BookLevelUpdate`,
@@ -131,8 +131,9 @@ numbers (Alpaca). Both are parsed from their textual form, never via
     transiently) but is not `is_tradable()`.
   - Sequence numbers, checksums and resubscription stay in adapters, which
     call `invalidate()` or start a new snapshot.
-- The *L3 book* (Phase 5) will reconstruct order-level state from Nasdaq
-  ITCH. It uses separate event types, since L2 feeds carry no order identity.
+- The *L3 book* for Nasdaq ITCH is in `include/hte/itch/` (Phase 5); see
+  below. L2 feeds carry no order identity, so L3 data never goes through
+  `L2Book`.
 - Reference implementation: one `std::map` per side. Phase 3 variants are
   tested against it.
 
@@ -196,6 +197,27 @@ Adapters are split so that protocol logic is testable offline:
   feed on free plans; full SIP needs a paid subscription), paper and live
   execution.
 - Every adapter must be implemented from official documentation only.
+
+### Nasdaq ITCH: `include/hte/itch/` (Phase 5)
+
+- `itch::decode()` is a header-only, zero-copy decoder for all 23
+  TotalView-ITCH 5.0 message types. It reads big-endian fields straight from
+  the input buffer and dispatches on type to a handler (no virtual calls, no
+  variant, no allocation).
+- `itch::BinaryFileReader` iterates BinaryFILE frames over a buffer, usually
+  a memory-mapped file (`hte::MappedFile`).
+- `itch::BasicOrderBook<Index>` maintains an L3 book for every stock:
+  - pool-allocated orders and levels, intrusive FIFO per level, running level
+    totals, and a sorted level vector per stock and side;
+  - the order-reference index is a template parameter. The default,
+    `PagedOrderIndex`, is direct-mapped and exploits the dense increasing
+    reference numbers. Open-addressing hash variants are kept for
+    comparison;
+  - inconsistent messages are counted, never guessed at.
+- It is venue-specific today (keyed by reference number and stock locate),
+  not yet translated into normalized events.
+- Details: [adapters/nasdaq_itch.md](adapters/nasdaq_itch.md); measurements:
+  [benchmarks/phase5.md](benchmarks/phase5.md).
 
 ### Event log: `include/hte/data/` (Phase 4)
 
@@ -262,7 +284,9 @@ designed and benchmarked in Phase 6.
   (simdjson).
 - `hte_net` (`hte::net`): TLS WebSocket and HTTPS clients (Boost.Beast and
   OpenSSL; only when `HTE_BUILD_NETWORK=ON`).
-- `apps/`: `hte_market_recorder` (needs `hte_net`) and `hte_log_inspect`.
+- `hte_itch` (`hte::itch`): ITCH L3 order book (the decoder is header-only).
+- `apps/`: `hte_market_recorder` (needs `hte_net`), `hte_log_inspect`,
+  `hte_itch_replay`.
 - `hte_unit_tests`: GoogleTest suite, registered with CTest.
 - `hte_benchmarks`: Google Benchmark suite.
 - Dependencies are found with `find_package` (Conan 2 / system), falling

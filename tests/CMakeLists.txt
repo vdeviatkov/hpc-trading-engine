@@ -10,6 +10,8 @@ add_executable(hte_unit_tests
     unit/data/test_event_log.cpp
     unit/adapters/test_coinbase_products.cpp
     unit/adapters/test_coinbase_feed_handler.cpp
+    unit/itch/test_itch_decode.cpp
+    unit/itch/test_itch_order_book.cpp
     unit/market/test_instrument.cpp
     unit/market/test_instrument_registry.cpp
     unit/events/test_market_events.cpp
@@ -19,7 +21,7 @@ add_executable(hte_unit_tests
     unit/matching/test_matching_differential.cpp
     unit/matching/test_pooled_matching_engine.cpp)
 
-target_link_libraries(hte_unit_tests PRIVATE hte::coinbase GTest::gtest_main)
+target_link_libraries(hte_unit_tests PRIVATE hte::coinbase hte::itch GTest::gtest_main)
 hte_configure_target(hte_unit_tests)
 gtest_discover_tests(hte_unit_tests DISCOVERY_MODE PRE_TEST)
 

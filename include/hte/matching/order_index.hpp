@@ -10,6 +10,29 @@
 
 namespace hte {
 
+/// Murmur3 fmix64 finalizer: spreads sequential ids across the table.
+/// Robust against any id pattern; destroys locality of sequential ids.
+struct MixHash {
+    [[nodiscard]] static constexpr std::uint64_t operator()(std::uint64_t key) noexcept {
+        key ^= key >> 33;
+        key *= 0xff51afd7ed558ccdULL;
+        key ^= key >> 33;
+        key *= 0xc4ceb9fe1a85ec53ULL;
+        key ^= key >> 33;
+        return key;
+    }
+};
+
+/// Identity: consecutive ids land in consecutive slots, so recently created
+/// (and typically recently accessed) ids share cache lines. Only suitable
+/// for ids that are close to sequential; strided patterns (e.g. multiples of
+/// the table size) degrade to long probe chains.
+struct IdentityHash {
+    [[nodiscard]] static constexpr std::uint64_t operator()(std::uint64_t key) noexcept {
+        return key;
+    }
+};
+
 /// Fixed-capacity open-addressing hash map OrderId -> uint32 slot index.
 ///
 /// - Linear probing with backward-shift deletion (no tombstones), so probe
@@ -20,15 +43,19 @@ namespace hte {
 /// - The invalid OrderId (all bits set) marks empty slots and cannot be stored.
 ///
 /// Not thread-safe.
-class OrderIndex {
+template <typename Hash = MixHash>
+class BasicOrderIndex {
 public:
     static constexpr std::uint32_t kNotFound = UINT32_MAX;
 
-    explicit OrderIndex(std::uint32_t max_entries)
+    explicit BasicOrderIndex(std::uint32_t max_entries)
         : slots_(
               std::bit_ceil(std::max<std::size_t>(2 * static_cast<std::size_t>(max_entries), 2))),
           mask_(slots_.size() - 1),
           max_entries_(max_entries) {}
+
+    /// Capacity is enforced by the caller (pool size); any valid id fits.
+    [[nodiscard]] bool can_insert(OrderId id) const noexcept { return id.is_valid(); }
 
     [[nodiscard]] std::uint32_t find(OrderId id) const noexcept {
         for (std::size_t i = home(id.value());; i = (i + 1) & mask_) {
@@ -91,14 +118,8 @@ private:
         std::uint32_t value{kNotFound};
     };
 
-    /// Murmur3 fmix64: spreads sequential ids (the common case) across the table.
     [[nodiscard]] std::size_t home(std::uint64_t key) const noexcept {
-        key ^= key >> 33;
-        key *= 0xff51afd7ed558ccdULL;
-        key ^= key >> 33;
-        key *= 0xc4ceb9fe1a85ec53ULL;
-        key ^= key >> 33;
-        return static_cast<std::size_t>(key) & mask_;
+        return static_cast<std::size_t>(Hash{}(key)) & mask_;
     }
 
     std::vector<Slot> slots_;
@@ -106,5 +127,7 @@ private:
     std::size_t size_{0};
     std::uint32_t max_entries_;
 };
+
+using OrderIndex = BasicOrderIndex<MixHash>;
 
 }  // namespace hte

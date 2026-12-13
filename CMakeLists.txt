@@ -46,6 +46,7 @@ add_library(hte_core
     src/data/crc32c.cpp
     src/data/event_codec.cpp
     src/data/event_log.cpp
+    src/data/mapped_file.cpp
     src/market/instrument.cpp
     src/market/instrument_registry.cpp
     src/matching/pooled_matching_engine.cpp
@@ -70,6 +71,14 @@ add_library(hte_coinbase
 add_library(hte::coinbase ALIAS hte_coinbase)
 target_link_libraries(hte_coinbase PUBLIC hte::core PRIVATE simdjson::simdjson)
 hte_configure_target(hte_coinbase)
+
+# ---------------------------------------------------------------------------
+# Nasdaq TotalView-ITCH 5.0 (decoder is header-only; L3 book compiled)
+# ---------------------------------------------------------------------------
+add_library(hte_itch src/itch/order_book.cpp)
+add_library(hte::itch ALIAS hte_itch)
+target_link_libraries(hte_itch PUBLIC hte::core)
+hte_configure_target(hte_itch)
 
 # ---------------------------------------------------------------------------
 # Networking (TLS WebSocket / HTTPS clients) and applications

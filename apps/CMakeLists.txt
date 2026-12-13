@@ -3,6 +3,11 @@ add_executable(hte_log_inspect log_inspect/main.cpp)
 target_link_libraries(hte_log_inspect PRIVATE hte::coinbase)
 hte_configure_target(hte_log_inspect)
 
+add_executable(hte_itch_replay itch_replay/main.cpp)
+target_link_libraries(hte_itch_replay PRIVATE hte::itch)
+target_include_directories(hte_itch_replay PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
+hte_configure_target(hte_itch_replay)
+
 # Live connectivity.
 if(HTE_BUILD_NETWORK)
     add_executable(hte_market_recorder market_recorder/main.cpp)

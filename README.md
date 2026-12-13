@@ -12,12 +12,13 @@ The project has three goals:
 3. Optional automated trading with strict risk controls. Live trading is off
    by default.
 
-> **Status: Phase 4 nearly complete.** Live Coinbase market data (level2
-> order book and trades) is normalized, recorded to checksummed event logs
-> and verified to replay deterministically. What remains is a 72-hour
-> unattended soak run. Phases 1–3 (financial primitives, order books, and
-> reference and allocation-free matching engines benchmarked on Zen 5) are
-> complete. No orders are ever sent. See [docs/roadmap.md](docs/roadmap.md).
+> **Status: Phase 5 complete.** A Nasdaq TotalView-ITCH 5.0 decoder and L3
+> order book replay a full real trading day (368 M messages) at 20 M msg/s
+> with zero inconsistencies. Live Coinbase market data is recorded and
+> replayed deterministically; that phase's 72-hour soak run is pending.
+> Phases 1–3 (financial primitives, order books, and reference and
+> allocation-free matching engines benchmarked on Zen 5) are complete. No
+> orders are ever sent. See [docs/roadmap.md](docs/roadmap.md).
 >
 > No strategy in this repository is claimed to be profitable. This is not
 > financial advice.
@@ -34,6 +35,7 @@ The project has three goals:
 | Clocks | `RealtimeClock` for live and `SimulatedClock` (monotonic, manually advanced) for deterministic backtests |
 | Coinbase market data | Level2 and trades from `wss://advanced-trade-ws.coinbase.com`, normalized with per-connection sequence checks; books reset and resync on any gap or malformed data. Reference data comes from the venue's REST API. See [docs/adapters/coinbase.md](docs/adapters/coinbase.md) |
 | Recorder | `hte_market_recorder`: raw and normalized events to a versioned binary log with per-record CRC-32C, self-contained rotated files, disk budget, health log. `hte_log_inspect --verify-replay` proves byte-identical re-normalization. See [docs/operations/market_recorder.md](docs/operations/market_recorder.md) |
+| Nasdaq ITCH 5.0 | Zero-copy decoder for all 23 message types and an L3 order book for every stock. On a full real day (2019-01-30, 368 M messages): **151.8 M msg/s decode, 20.1 M msg/s decode + book**, zero inconsistencies, book drains to 0 at end of day. See [docs/adapters/nasdaq_itch.md](docs/adapters/nasdaq_itch.md) |
 | L2 book | Snapshot and delta reconstruction with an explicit validity state machine that fails closed; best bid/offer, depth, crossed-book detection |
 | Matching engines | Price-time priority: limit and market orders, GTC/IOC/FOK, cancel, replace, partial fills, multiple instruments. A simple **reference** engine, plus a **pooled** engine (preallocated pools, intrusive FIFOs, open-addressing index) that makes **zero heap allocations** on the hot path and is differentially tested against the reference over 10⁸ random operations |
 
@@ -167,6 +169,15 @@ trade-off experiments are in [docs/benchmarks/phase3.md](docs/benchmarks/phase3.
 | Per-request p50 / p99 / p99.99 latency¹ | 60 / 90 / ~490 ns | **40 / 60–70 / ~380 ns** |
 | Heap allocations on submit/cancel/replace | yes | **zero** (tested) |
 
+| Nasdaq ITCH full day (368 M messages, warm cache) | Result |
+|---|---|
+| Decode only | **151.8 M msg/s** (6.6 ns/msg, 4.6 GB/s) |
+| Decode + L3 book for all stocks | **20.1 M msg/s** (49.7 ns/msg) |
+| Per-message p50 / p99 / p99.9 (decode + book)¹ | 60 / 391 / 651 ns |
+
+Details, including a 16× performance cliff found in identity-hashed order
+indexes, are in [docs/benchmarks/phase5.md](docs/benchmarks/phase5.md).
+
 ¹ Serialized `rdtsc`, resolution about 10 ns on this CPU, timer overhead
 included. These are in-process engine numbers only (no networking).
 
@@ -174,8 +185,8 @@ included. These are in-process engine numbers only (no networking).
 
 ```
 include/hte/      public headers (core/, market/, events/, orderbook/, matching/,
-                  data/, adapters/, net/)
-apps/             hte_market_recorder, hte_log_inspect
+                  data/, adapters/, net/, itch/)
+apps/             hte_market_recorder, hte_log_inspect, hte_itch_replay
 src/              implementation
 tests/unit/       GoogleTest unit tests
 benchmarks/       Google Benchmark microbenchmarks

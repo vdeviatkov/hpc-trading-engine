@@ -35,7 +35,7 @@ The order below favours **depth in the trading core** over breadth:
 | 2  | Reference order book and matching engine      | ✅     |
 | 3  | Optimized book/matching and Linux benchmarks  | ✅     |
 | 4  | Coinbase market data and recorder             | 🚧     |
-| 5  | Nasdaq ITCH parser and L3 book                | ⬜     |
+| 5  | Nasdaq ITCH parser and L3 book                | ✅     |
 | 6  | Event loop, deterministic replay, threading   | ⬜     |
 | 7  | OMS, portfolio and risk                       | ⬜     |
 | 8  | Simulated exchange and backtesting            | ⬜     |
@@ -252,18 +252,53 @@ it can't detect).
 - `L2Book` optimization on real deltas, planned for this phase, is deferred
   until the soak data exists.
 
-## Phase 5: Nasdaq ITCH parser and L3 book ⬜
+## Phase 5: Nasdaq ITCH parser and L3 book ✅
 
-- Nasdaq TotalView-ITCH 5.0 binary parser, built from the official
-  specification and designed for zero copy and no allocation
-- L3 (order-level) book reconstruction: add, execute, cancel, delete, replace
-- End-to-end throughput and per-message latency on a full day of sample data
-- Free sample ITCH files have been published by Nasdaq. Verify current
-  availability and license terms before use, and never commit the data.
+- ✅ TotalView-ITCH 5.0 decoder for all 23 message types, built from the
+  official specification's offset tables. Header-only, zero-copy and
+  allocation-free, with an exact length check per type.
+- ✅ BinaryFILE framing reader (from the official BinaryFILE 1.00 document)
+  and a memory-mapped file reader.
+- ✅ L3 order book for every stock: add, execute (E/C), cancel, delete and
+  replace per spec. Pool-allocated orders and levels, intrusive FIFOs, level
+  totals, and fail-closed counters for inconsistent messages.
+- ✅ Three order-reference index designs measured on real data. The paged
+  direct-mapped index is the default.
+- ✅ `hte_itch_replay`: throughput, per-message latency histogram, message
+  statistics, best bid/offer snapshots, end-of-run audit.
+- ✅ Tests:
+  - every message type decoded from bytes built independently from the spec
+    tables;
+  - framing, truncation and length errors;
+  - book semantics;
+  - a randomized differential test against a naive model, for all index
+    variants;
+  - a property test of the paged index.
+- ✅ Report: [benchmarks/phase5.md](benchmarks/phase5.md). Format and data
+  notes: [adapters/nasdaq_itch.md](adapters/nasdaq_itch.md).
 
-**Acceptance:** parser tests use spec-derived fixtures; the reconstructed
-book passes consistency checks over a full day of data; a throughput and
-latency report on real data is published alongside the Phase 3 results.
+**Acceptance:** met.
+- **Full day of real data** (Nasdaq sample, 2019-01-30, 368 M messages):
+  - zero decode errors and zero book inconsistencies;
+  - the book drains to 0 orders at end of day;
+  - never crossed at any checkpoint;
+  - the audit passes.
+- **Throughput and latency** are published next to the Phase 3 results:
+  - decode only: 151.8 M msg/s;
+  - decode + book: 20.1 M msg/s (49.7 ns/msg);
+  - per-message p50/p99/p99.9: 60/391/651 ns.
+- **Tests and mutation check:** 235 tests pass on all compilers and on Linux
+  (233 under sanitizers). Four injected bugs (wrong field offset, replace
+  side, stale paged-index slot, ignored partial cancel) were all caught.
+
+**Known limitations:**
+- Historical files only (no live MoldUDP64 or SoupBinTCP).
+- The ITCH book isn't yet mapped to normalized L3 `MarketEvent`s.
+- The paged index uses memory proportional to the day's reference range
+  (1.25 GB on the sample day). fmix64 at peak capacity (64 MB, about 75%
+  slower) is the low-memory fallback.
+- Level lookup (23% of cycles) is the next optimization target.
+- Only warm-cache, single-day, Linux measurements so far.
 
 ## Phase 6: Event loop, deterministic replay and threading model ⬜
 
