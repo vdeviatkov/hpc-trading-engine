@@ -36,7 +36,7 @@ The order below favours **depth in the trading core** over breadth:
 | 3  | Optimized book/matching and Linux benchmarks  | ✅     |
 | 4  | Coinbase market data and recorder             | 🚧     |
 | 5  | Nasdaq ITCH parser and L3 book                | ✅     |
-| 6  | Event loop, deterministic replay, threading   | ⬜     |
+| 6  | Event loop, deterministic replay, threading   | ✅     |
 | 7  | OMS, portfolio and risk                       | ⬜     |
 | 8  | Simulated exchange and backtesting            | ⬜     |
 | 9  | Alpaca market data (US equities)              | ⬜     |
@@ -300,19 +300,53 @@ it can't detect).
 - Level lookup (23% of cycles) is the next optimization target.
 - Only warm-cache, single-day, Linux measurements so far.
 
-## Phase 6: Event loop, deterministic replay and threading model ⬜
+## Phase 6: Event loop, deterministic replay and threading model ✅
 
-- Event loop and dispatcher driven by a `Clock`, with timers and scheduling
-- Replay of recorded event logs through `SimulatedClock`
-- Determinism test: identical input produces an identical output hash
-- Threading model: venue I/O threads feed the core through SPSC queues, with
-  core pinning. Compare run-to-completion against a pipelined design, with
-  benchmarks.
-- Document thread ownership and memory ordering for every queue
+- ✅ `EventHandler` / `EventContext`: handlers read time and schedule or
+  cancel timers only through the loop, never through the wall clock.
+- ✅ `TimerQueue`: deterministic (due, id) ordering, lazy cancellation.
+- ✅ `ReplayLoop` on a `SimulatedClock`, with documented ordering rules: a
+  timer due at time t fires before an event at t; events earlier than the
+  clock (wall-clock steps) are clamped and counted; an optional end time
+  drains timers.
+- ✅ `LogEventSource`, which replays the recorded normalized events (a
+  truncated tail is tolerated; corruption stops replay), and
+  `coinbase::RawLogEventSource`, which re-normalizes the raw messages.
+- ✅ `DeterminismProbe` (FNV-1a fingerprint of all callbacks) and the
+  `hte_replay` app (`--repeat`, `--source both`).
+- ✅ `SpscQueue`: wait-free ring with acquire/release publication, cached
+  indices and cache-line separation. `pin_current_thread` and
+  `set_current_thread_name` helpers.
+- ✅ `LiveLoop`: real-time loop consuming an SPSC queue fed by a producer
+  thread.
+- ✅ Threading study: `hte_spsc_bench` (throughput and RTT across SMT,
+  same-CCD and cross-CCD pairs) and a pipelined ITCH mode compared with
+  run-to-completion on the full real day.
+- ✅ Report: [benchmarks/phase6.md](benchmarks/phase6.md)
 
-**Acceptance:** replaying the same log twice produces identical hashes; the
-SPSC queue passes TSan and stress tests; a threading comparison report is
-committed.
+**Acceptance:** met.
+- **Deterministic replay:** replaying the same logs twice gives identical
+  fingerprints, and so does replaying raw messages vs the recorded normalized
+  events (`068dcda6b15ee09a`, 248,477 events, 410 timers).
+- **SPSC under TSan and stress:** a 2 M-item two-thread stress test checks
+  order and payload integrity. It passes under TSan on macOS, and on Linux
+  with ASLR disabled (see below). Weakening the producer's release store to
+  relaxed makes TSan report a data race, so the test guards the memory
+  ordering.
+- **Threading comparison:** report committed. Decision: a run-to-completion
+  core, with threads only for blocking I/O, paired on the same CCD.
+- **Tests:** 253 tests pass on Apple Clang, GCC 16, LLVM 21 and GCC 13 on
+  Linux (251 under sanitizers).
+
+**Known limitations:**
+- Linux TSan with GCC 13 aborts at startup ("unexpected memory mapping") on
+  kernels with high ASLR entropy. Run the binary under `setarch $(uname -m) -R`.
+  CI uses LLVM 20, whose runtime handles this itself.
+- `LiveLoop` isn't yet wired into an application; the recorder remains
+  single-threaded.
+- The timer queue allocates when it grows beyond its high-water mark, and
+  cancellation is a linear scan of pending timers.
+- The cross-CCD `pop_batch` regression has only a hypothesis so far.
 
 ## Phase 7: OMS, portfolio and risk ⬜
 

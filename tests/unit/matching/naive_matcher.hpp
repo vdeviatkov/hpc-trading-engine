@@ -166,7 +166,7 @@ private:
         std::uint64_t sequence;  // arrival order for time priority
     };
 
-    static bool crosses(Side side, std::optional<Price> limit, Price resting_price) {
+    static bool crosses(Side side, const std::optional<Price>& limit, Price resting_price) {
         if (!limit) {
             return true;
         }
@@ -188,7 +188,7 @@ private:
 
     /// Index of the best opposite order the incoming order may trade with.
     std::optional<std::size_t> best_counterparty(InstrumentId instrument, Side side,
-                                                 std::optional<Price> limit) const {
+                                                 const std::optional<Price>& limit) const {
         std::optional<std::size_t> best;
         for (std::size_t i = 0; i < resting_.size(); ++i) {
             const Resting& r = resting_[i];
@@ -208,8 +208,9 @@ private:
         return best;
     }
 
-    Quantity match(InstrumentId instrument, OrderId id, Side side, std::optional<Price> limit,
-                   Quantity remaining, std::vector<MatchEvent>& out) {
+    Quantity match(InstrumentId instrument, OrderId id, Side side,
+                   const std::optional<Price>& limit, Quantity remaining,
+                   std::vector<MatchEvent>& out) {
         while (!remaining.is_zero()) {
             const auto index = best_counterparty(instrument, side, limit);
             if (!index) {

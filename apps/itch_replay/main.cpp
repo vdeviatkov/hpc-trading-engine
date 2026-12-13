@@ -11,17 +11,22 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
+#include "hte/core/spsc_queue.hpp"
+#include "hte/core/thread.hpp"
 #include "hte/data/mapped_file.hpp"
 #include "hte/itch/binary_file.hpp"
 #include "hte/itch/itch_messages.hpp"
@@ -47,7 +52,9 @@ struct Options {
     bool latency = false;
     bool audit = false;
     std::vector<std::string> symbols;
-    std::vector<std::uint64_t> checkpoints;  // ns since midnight
+    std::vector<std::uint64_t> checkpoints;       // ns since midnight
+    std::optional<std::pair<int, int>> pipeline;  // producer CPU, consumer CPU
+    int cpu = -1;                                 // pin the single-threaded run
 };
 
 std::optional<std::uint64_t> parse_hms(std::string_view text) {
@@ -96,6 +103,20 @@ std::optional<Options> parse_options(int argc, char** argv) {
                 return std::nullopt;
             }
             o.max_orders = static_cast<std::uint32_t>(std::stoul(std::string{*v}));
+        } else if (arg == "--pipeline") {
+            const auto v = next();
+            int producer = -1;
+            int consumer = -1;
+            if (!v || std::sscanf(std::string{*v}.c_str(), "%d,%d", &producer, &consumer) != 2) {
+                return std::nullopt;
+            }
+            o.pipeline = std::pair{producer, consumer};
+        } else if (arg == "--cpu") {
+            const auto v = next();
+            if (!v) {
+                return std::nullopt;
+            }
+            o.cpu = std::stoi(std::string{*v});
         } else if (arg == "--latency") {
             o.latency = true;
         } else if (arg == "--audit") {
@@ -182,8 +203,177 @@ void print_symbols(const Book& book, const Options& options, std::string_view la
     }
 }
 
+/// Compact book operation passed from the decode thread to the book thread
+/// (32 bytes: two per x86 cache line).
+struct BookOp {
+    std::uint64_t reference;
+    std::uint64_t aux;  ///< New reference ('U') or 8-byte stock symbol ('R')
+    std::uint32_t shares;
+    std::uint32_t price;
+    std::uint16_t locate;
+    char type;  ///< ITCH type; '\0' = end of stream
+    char side;
+    std::array<char, 4> unused;
+};
+static_assert(sizeof(BookOp) == 32);
+
+/// Pipelined replay: a producer thread frames and decodes the file and
+/// forwards book-affecting messages as BookOps through an SpscQueue; the
+/// consumer (calling) thread owns the book and applies them.
+template <typename Book>
+int run_pipelined(const Options& options, std::span<const std::byte> data) {
+    constexpr std::size_t kQueueCapacity = 1U << 16;
+    using Queue = SpscQueue<BookOp, kQueueCapacity>;
+    auto queue = std::make_unique<Queue>();
+    auto book = std::make_unique<Book>(OrderBookConfig{.max_orders = options.max_orders});
+    const auto [producer_cpu, consumer_cpu] = *options.pipeline;
+
+    std::uint64_t produced = 0;
+    std::uint64_t messages = 0;
+    std::uint64_t full_spins = 0;
+    std::atomic<bool> go{false};
+    std::thread producer([&] {
+        pin_current_thread(producer_cpu);
+        set_current_thread_name("itch-decode");
+        while (!go.load(std::memory_order_acquire)) {
+            cpu_relax();
+        }
+        const auto push = [&](const BookOp& op) {
+            while (!queue->try_push(op)) {
+                ++full_spins;
+                cpu_relax();
+            }
+            ++produced;
+        };
+        auto handler = [&](const auto& m) {
+            using M = std::decay_t<decltype(m)>;
+            BookOp op{};
+            op.locate = m.header.stock_locate;
+            op.type = m.header.type;
+            if constexpr (std::is_same_v<M, AddOrder>) {
+                op.reference = m.order_reference_number;
+                op.side = m.side;
+                op.shares = m.shares;
+                op.price = m.price;
+            } else if constexpr (std::is_same_v<M, OrderExecuted>) {
+                op.reference = m.order_reference_number;
+                op.shares = m.executed_shares;
+            } else if constexpr (std::is_same_v<M, OrderExecutedWithPrice>) {
+                op.reference = m.order_reference_number;
+                op.shares = m.executed_shares;
+            } else if constexpr (std::is_same_v<M, OrderCancel>) {
+                op.reference = m.order_reference_number;
+                op.shares = m.cancelled_shares;
+            } else if constexpr (std::is_same_v<M, OrderDelete>) {
+                op.reference = m.order_reference_number;
+            } else if constexpr (std::is_same_v<M, OrderReplace>) {
+                op.reference = m.original_order_reference_number;
+                op.aux = m.new_order_reference_number;
+                op.shares = m.shares;
+                op.price = m.price;
+            } else if constexpr (std::is_same_v<M, StockDirectory>) {
+                std::memcpy(&op.aux, m.stock.data(), 8);
+            } else {
+                return;  // not book-affecting
+            }
+            push(op);
+        };
+        BinaryFileReader reader{data};
+        std::span<const std::byte> payload;
+        while (reader.next(payload) == FrameStatus::Message) {
+            ++messages;
+            decode(payload, handler);
+        }
+        push(BookOp{});  // end of stream
+    });
+
+    pin_current_thread(consumer_cpu);
+    const Header no_header{};
+    std::array<BookOp, 64> batch{};
+    std::uint64_t consumed = 0;
+    bool done = false;
+    const auto start = std::chrono::steady_clock::now();
+    go.store(true, std::memory_order_release);
+    while (!done) {
+        const std::size_t n = queue->pop_batch(batch);
+        if (n == 0) {
+            cpu_relax();
+            continue;
+        }
+        for (std::size_t i = 0; i < n && !done; ++i) {
+            const BookOp& op = batch[i];
+            Header h = no_header;
+            h.type = op.type;
+            h.stock_locate = op.locate;
+            switch (op.type) {
+                case 'A':
+                case 'F':
+                    (*book)(AddOrder{.header = h,
+                                     .order_reference_number = op.reference,
+                                     .side = op.side,
+                                     .shares = op.shares,
+                                     .stock = {},
+                                     .price = op.price,
+                                     .attribution = {}});
+                    break;
+                case 'E':
+                case 'C':
+                    (*book)(OrderExecuted{.header = h,
+                                          .order_reference_number = op.reference,
+                                          .executed_shares = op.shares,
+                                          .match_number = 0});
+                    break;
+                case 'X':
+                    (*book)(OrderCancel{.header = h,
+                                        .order_reference_number = op.reference,
+                                        .cancelled_shares = op.shares});
+                    break;
+                case 'D':
+                    (*book)(OrderDelete{.header = h, .order_reference_number = op.reference});
+                    break;
+                case 'U':
+                    (*book)(OrderReplace{.header = h,
+                                         .original_order_reference_number = op.reference,
+                                         .new_order_reference_number = op.aux,
+                                         .shares = op.shares,
+                                         .price = op.price});
+                    break;
+                case 'R': {
+                    StockDirectory r{};
+                    r.header = h;
+                    std::memcpy(r.stock.data(), &op.aux, 8);
+                    (*book)(r);
+                    break;
+                }
+                default:
+                    done = true;  // end of stream
+                    break;
+            }
+            ++consumed;
+        }
+    }
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    producer.join();
+    const OrderBookStats& s = book->stats();
+    out("pipelined replay: decode on cpu {}, book on cpu {}: {:.3f} s, {:.1f} M msg/s, "
+        "{:.1f} ns/msg avg | {} book ops forwarded, producer waited on full queue {} times\n",
+        producer_cpu, consumer_cpu, seconds, static_cast<double>(messages) / seconds / 1e6,
+        seconds * 1e9 / static_cast<double>(messages), produced - 1, full_spins);
+    out("book: peak orders={} | end: live orders={} crossed stocks={} | violations={}\n",
+        s.peak_orders, book->live_orders(), book->crossed_stocks(), s.violations());
+    print_symbols(*book, options, "end");
+    return s.violations() == 0 && consumed == produced ? 0 : 1;
+}
+
 template <typename Book>
 int run(const Options& options, std::span<const std::byte> data) {
+    if (options.pipeline) {
+        return run_pipelined<Book>(options, data);
+    }
+    if (options.cpu >= 0 && !pin_current_thread(options.cpu)) {
+        out("warning: could not pin to cpu {}\n", options.cpu);
+    }
     std::unique_ptr<Book> book;
     if (options.book) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -337,7 +527,8 @@ int main(int argc, char** argv) {
     if (!options) {
         std::fputs(
             "usage: hte_itch_replay FILE [--mode parse|book] [--index paged|paged12|identity|mix]\n"
-            "                       [--max-orders N] [--latency] [--audit]\n"
+            "                       [--max-orders N] [--latency] [--audit] [--cpu N]\n"
+            "                       [--pipeline PRODUCER_CPU,CONSUMER_CPU]\n"
             "                       [--symbols AAPL,MSFT] [--at HH:MM:SS]...\n",
             stderr);
         return 64;

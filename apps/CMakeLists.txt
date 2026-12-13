@@ -3,6 +3,10 @@ add_executable(hte_log_inspect log_inspect/main.cpp)
 target_link_libraries(hte_log_inspect PRIVATE hte::coinbase)
 hte_configure_target(hte_log_inspect)
 
+add_executable(hte_replay replay/main.cpp)
+target_link_libraries(hte_replay PRIVATE hte::coinbase)
+hte_configure_target(hte_replay)
+
 add_executable(hte_itch_replay itch_replay/main.cpp)
 target_link_libraries(hte_itch_replay PRIVATE hte::itch)
 target_include_directories(hte_itch_replay PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)

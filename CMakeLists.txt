@@ -42,11 +42,16 @@ include(Dependencies)
 add_library(hte_core
     src/core/clock.cpp
     src/core/decimal.cpp
+    src/core/thread.cpp
     src/core/time.cpp
     src/data/crc32c.cpp
     src/data/event_codec.cpp
     src/data/event_log.cpp
+    src/data/log_event_source.cpp
     src/data/mapped_file.cpp
+    src/events/determinism_probe.cpp
+    src/events/event_loop.cpp
+    src/events/timer_queue.cpp
     src/market/instrument.cpp
     src/market/instrument_registry.cpp
     src/matching/pooled_matching_engine.cpp
@@ -59,6 +64,8 @@ target_include_directories(hte_core
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>)
 target_compile_features(hte_core PUBLIC cxx_std_23)
+find_package(Threads REQUIRED)
+target_link_libraries(hte_core PUBLIC Threads::Threads)
 hte_configure_target(hte_core)
 
 # ---------------------------------------------------------------------------
@@ -66,6 +73,7 @@ hte_configure_target(hte_core)
 # ---------------------------------------------------------------------------
 add_library(hte_coinbase
     src/adapters/coinbase/coinbase_feed_handler.cpp
+    src/adapters/coinbase/coinbase_log_source.cpp
     src/adapters/coinbase/coinbase_products.cpp
     src/adapters/coinbase/coinbase_protocol.cpp)
 add_library(hte::coinbase ALIAS hte_coinbase)

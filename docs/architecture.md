@@ -50,6 +50,9 @@ of the adapter boundary consumes normalized types from `include/hte/events/`.
 | `clock.hpp`       | `Clock` interface, `RealtimeClock`, `SimulatedClock`.                    |
 | `side.hpp`        | `Side`.                                                                  |
 | `random.hpp`      | `Rng` and portable `uniform_int` (same stream on every standard library). |
+| `spsc_queue.hpp`  | Wait-free single-producer/single-consumer ring (acquire/release).        |
+| `thread.hpp`      | CPU pinning, thread names, `cpu_relax()`.                                |
+| `hash.hpp`        | FNV-1a 64 for determinism fingerprints.                                  |
 
 **Fixed-point design.** All financial values are `int64` at a single
 engine-wide scale of 10⁻⁹:
@@ -256,25 +259,51 @@ Adapters are split so that protocol logic is testable offline:
 - The portfolio tracks per-currency cash, positions, and realized and
   unrealized P&L, all in `Amount`/`Quantity`.
 
-### Replay, backtesting, Python (planned: Phases 6, 8, 10)
+### Event loop and replay: `include/hte/events/` (Phase 6)
 
-- Replay will feed recorded event logs through a `SimulatedClock`, with
-  determinism checked by comparing output hashes. Recording itself is done
-  (Phase 4).
+- `TimerQueue`, `EventContext`, `EventHandler`, `ReplayLoop` (simulated
+  clock) and `LiveLoop` (real-time clock plus SPSC queue).
+- Sources: `LogEventSource` (recorded normalized events) and
+  `coinbase::RawLogEventSource` (raw messages re-normalized).
+- `DeterminismProbe` fingerprints every callback. `hte_replay` checks that
+  repeated replays, and normalized vs raw replays, produce identical
+  fingerprints.
+
+### Backtesting, Python (planned: Phases 8, 10)
 - Python bindings (nanobind) expose the core for research.
   Polars/DuckDB/Parquet handle datasets.
 
-## Threading model
+## Threading model (Phase 6)
 
-Implemented components are single-threaded (`L2Book`, the matching engines
-and the feed handler have a single owner thread). The recorder runs network
-I/O, normalization and file writes on one thread (one `io_context`), which
-is sufficient at the tens to hundreds of messages per second it sees. The
-exceptions are
-`RealtimeClock` (stateless, thread-safe) and `InstrumentRegistry` (safe for
-concurrent reads once populated). The target live architecture is a
-run-to-completion core thread fed by SPSC queues from I/O threads. It will be
-designed and benchmarked in Phase 6.
+**Decision: run-to-completion core.** One pinned thread owns all engine
+state (books, OMS, risk, strategies, timers) and processes each event to
+completion. Measured on a full ITCH day, splitting decode and book across two
+cores gained at most ~1% on the same CCD and lost 33–54% on SMT siblings or
+across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
+
+- **Event loop.** Handlers receive events and timers through `EventHandler`
+  and may only read time or schedule timers through `EventContext`.
+  - `ReplayLoop` runs on a `SimulatedClock`: deterministic, with timers
+    interleaved by time and documented tie-breaking.
+  - `LiveLoop` runs on `RealtimeClock` and busy-polls an `SpscQueue`.
+  - The same handler code runs in both.
+- **I/O threads.** Blocking or variable-latency work (TLS WebSocket, REST,
+  disk) runs on separate threads. Each feeds the core through its own
+  `SpscQueue<MarketEvent, N>`: exactly one producer and one consumer per
+  queue.
+- **Memory ordering.** Producers publish with a release store of `tail`;
+  consumers acquire `tail` before reading slots and release `head` after.
+  Indices live on separate cache lines (128 B on AArch64, 64 B on x86-64).
+  TSan stress tests guard this.
+- **Placement.** Pin the core thread and its I/O threads to different
+  physical cores on the **same CCD**. Never put a producer and consumer on
+  SMT siblings, and avoid crossing CCDs: the SPSC round trip is 130 ns within
+  a CCD vs 441 ns across.
+- **Current state.** The recorder still runs I/O, normalization and writing
+  on one `io_context` thread, which is sufficient at about 50 msg/s.
+  `LiveLoop` will be wired in for paper trading. Phase 1–5 components remain
+  single-owner. `RealtimeClock` is thread-safe, and `InstrumentRegistry` is
+  safe for concurrent reads once populated.
 
 ## Build layout
 
@@ -286,7 +315,9 @@ designed and benchmarked in Phase 6.
   OpenSSL; only when `HTE_BUILD_NETWORK=ON`).
 - `hte_itch` (`hte::itch`): ITCH L3 order book (the decoder is header-only).
 - `apps/`: `hte_market_recorder` (needs `hte_net`), `hte_log_inspect`,
-  `hte_itch_replay`.
+  `hte_itch_replay` (single-threaded or `--pipeline`), `hte_replay`.
+- `benchmarks/`: `hte_benchmarks` (Google Benchmark) and `hte_spsc_bench`
+  (pinned-thread queue throughput and latency).
 - `hte_unit_tests`: GoogleTest suite, registered with CTest.
 - `hte_benchmarks`: Google Benchmark suite.
 - Dependencies are found with `find_package` (Conan 2 / system), falling

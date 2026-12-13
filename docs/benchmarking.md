@@ -102,3 +102,24 @@ passing it to `benchmark::DoNotOptimize` returned a stack address on
 Linux/x86 (Apple Clang was unaffected). Don't read values you have passed
 to `DoNotOptimize`. Read the state you need from the object under test
 instead.
+
+## ThreadSanitizer on Linux
+
+GCC 13's TSan runtime aborts with `FATAL: ThreadSanitizer: unexpected memory
+mapping` on kernels with high ASLR entropy (`vm.mmap_rnd_bits` = 32).
+Disable ASLR for the test process:
+
+```bash
+setarch $(uname -m) -R ./build/tsan/tests/hte_unit_tests
+```
+
+LLVM 18+ runtimes re-execute themselves without ASLR automatically (the CI
+TSan job uses LLVM 20).
+
+## Thread placement
+
+For multi-threaded measurements, state the CPUs used and their relationship:
+SMT sibling, same CCD or cross CCD. On the reference machine CPUs 0–7 and
+16–23 share CCD0's L3, CPUs 8–15 and 24–31 share CCD1's, and CPU *n* and
+*n*+16 are SMT siblings. Check with
+`/sys/devices/system/cpu/cpuN/cache/index3/shared_cpu_list`.
