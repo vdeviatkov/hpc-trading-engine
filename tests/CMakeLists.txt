@@ -17,6 +17,9 @@ add_executable(hte_unit_tests
     unit/events/test_market_events.cpp
     unit/events/test_spsc_queue.cpp
     unit/events/test_event_loop.cpp
+    unit/oms/test_portfolio.cpp
+    unit/oms/test_order_manager.cpp
+    unit/oms/test_risk.cpp
     unit/orderbook/test_l2_book.cpp
     unit/matching/test_matching_lifecycle.cpp
     unit/matching/test_matching_randomized.cpp

@@ -248,16 +248,91 @@ Adapters are split so that protocol logic is testable offline:
 - `hte_log_inspect` verifies integrity, summarizes a file, checks replay
   determinism and rebuilds the books.
 
-### OMS, risk, portfolio (planned, Phase 7)
+### OMS, risk and portfolio (`include/hte/oms/`, Phase 7)
 
-- The OMS separates *order intent*, *accepted orders* and *execution
-  reports*. It is an explicit state machine covering ambiguous submits,
-  cancel races and duplicate reports.
-- Risk is a mandatory gate before every gateway call: quantity, notional,
-  exposure, price bands, daily loss, rate limits, stale data and kill switch.
-  It fails closed.
-- The portfolio tracks per-currency cash, positions, and realized and
-  unrealized P&L, all in `Amount`/`Quantity`.
+`oms::OrderManager` runs on the engine thread. It owns the portfolio, order
+history, journal and a single `SimulatedGateway`. The immutable registry and
+clock must outlive it. No paper or live order transport exists.
+
+**Admission.** Start with explicit `AdmissionLimits`, a fresh journal path,
+a flat account and opening cash by currency. The checks live in
+`src/oms/admission.cpp`. Check `fault()`, confirm the account with
+`set_account_trusted(true)`, and supply each trusted `QuoteEvent` with its
+current trading status through `update_market`. On data loss call
+`invalidate`. On account uncertainty revoke trust. The caller supplies
+session and halt status from outside the OMS. Only `Trading` is accepted.
+
+- Strategies pass an `OrderIntent` to `submit`. The OMS checks risk before
+  dispatch, assigns a monotonically increasing session ID, and keeps a
+  `ManagedOrder` containing the original intent and current terms.
+  `replace` checks the new price and remaining quantity through the same
+  gate. Gateway requests are private and require a key only the OMS can
+  construct.
+- The gate accepts funded, long-only GTC limits. It checks tick, lot,
+  minimum quantity and notional, order quantity and notional caps, and
+  distance in basis points from the exact bid/ask midpoint. Quotes must be
+  fresh, two-sided, positive, tick-aligned and uncrossed. A rolling second
+  limits admitted submits and replacements, including later venue rejects.
+- Reservations include unacknowledged and canceling orders. Buys reserve
+  the limit debit rounded up per lot. Both sides reserve the configured
+  maximum fee per lot, also enforced by the simulator. Sales require
+  unreserved holdings. Pending sales never finance purchases. Replacements
+  reserve the larger old or new requirement for each limit. A racing fill
+  changes cumulative quantity and the simulator rejects the stale replace.
+- Position limits are per instrument. Gross exposure includes holdings
+  marked at ask and all working leaves at the greater of ask and limit.
+  Daily P&L is realized plus open P&L at bid less fees. Evaluate both
+  limits separately in each quote currency, with no FX netting. Missing
+  marks on any exposure block admission. A loss at or beyond the limit
+  blocks new risk. Admission stops at the next UTC midnight.
+- `kill()` latches admission off for the session and requests cancellation
+  once per working order, including later confirmations. Fills can still
+  win races. Keep driving reports and reconcile ambiguous outcomes.
+  Cancels and status queries remain available under a kill, rate limit,
+  stale market or account freeze. A journal or accounting fault stops
+  dispatch and requires external intervention.
+
+**Execution and recovery.** Drive queued venue requests with
+`simulator().process_next()`. The simulator accepts explicit fills and
+expirations for working orders. It can lose requests, reject them, or drop
+or duplicate responses. It has no fill or market liquidity model.
+
+- Acknowledgment opens an order. A venue rejection terminates it.
+  Partial fills decrement leaves during cancel and replace as well as
+  normal trading. A full fill or expiry wins over a pending mutation.
+  Rejected mutations restore the appropriate open or partial state.
+- Drive `poll()` from an engine timer. A request timeout makes the order
+  unknown and blocks new risk. `reconcile(id)` requests status without
+  repeating the mutation. Only the latest query can clear uncertainty.
+  The simulator processes requests FIFO, so a definitive `NotFound` after
+  a lost submit can safely resolve it as rejected.
+- Reports carry exchange and receive time plus a contiguous session-wide
+  execution ID. The OMS applies each ID once, in order. The simulator's
+  independent last execution number detects a missing final report.
+  On `has_report_gap()`, reconcile to replay all missing reports across
+  instruments before checking price, cumulative fills, leaves and terminal
+  status. Original execution prices, fees and exchange times survive replay.
+  This guarantee depends on simulator history and ordering. Real adapters
+  will need their own documented recovery protocol.
+
+**Accounting.** `Portfolio` updates signed average-cost positions and cash
+in the quote currency. It supports shorts and reversals independently of
+the long-only admission policy. Purchases round debits up and sales round
+credits down. Partial closes prorate remaining cost half-even. Realized
+P&L uses the actual rounded cash flow so cash change plus open basis equals
+realized P&L less fees, summed by currency. Mark values round down.
+Overflow rejects the whole fill locally and faults the OMS.
+
+**Journal.** The session uses an exclusive-create `EventLogWriter` with
+source `hte-oms-v1`. Read with `EventLogReader` for CRC and truncation
+checks. Instrument records precede raw text records for opening cash,
+requests, timeouts, gaps, kills and execution reports. Financial fields
+are signed raw 1e-9 units. Report fields start with execution ID, client
+ID and exchange nanoseconds. Frame time is receive time. Requests sync
+before gateway dispatch and reports sync before application. A recorded
+request proves intent to dispatch only. Restart recovery and automatic
+resubmission are unsupported. This reference path synchronously waits
+for storage, retains session history and scans orders for reservations.
 
 ### Event loop and replay: `include/hte/events/` (Phase 6)
 
@@ -308,7 +383,7 @@ across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
 ## Build layout
 
 - `hte_core` (`hte::core`): primitives, instruments, events, books,
-  matching engines and the event log. No third-party dependencies.
+  matching engines, the event log and simulated OMS. No third-party dependencies.
 - `hte_coinbase` (`hte::coinbase`): Coinbase protocol and normalization
   (simdjson).
 - `hte_net` (`hte::net`): TLS WebSocket and HTTPS clients (Boost.Beast and

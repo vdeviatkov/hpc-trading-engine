@@ -12,16 +12,11 @@ The project has three goals:
 3. Optional automated trading with strict risk controls. Live trading is off
    by default.
 
-> **Status: Phase 6 complete.** Recorded market data replays
-> deterministically through a timer-driven event loop: identical
-> fingerprints across runs, and between raw and normalized sources. The
-> threading model (run-to-completion core plus SPSC-fed I/O threads) was
-> chosen from measurements on a full real ITCH day. A Nasdaq TotalView-ITCH
-> 5.0 decoder and L3 book process 368 M messages at 20 M msg/s with zero
-> inconsistencies. Coinbase recording works; its 72-hour soak run is pending.
-> Phases 1–3 (financial primitives, order books, and reference and
-> allocation-free matching engines benchmarked on Zen 5) are complete. No
-> orders are ever sent. See [docs/roadmap.md](docs/roadmap.md).
+> **Phase 7 complete.** The offline simulator now exercises order management,
+> pre-trade risk, execution journaling and portfolio accounting. Recorded
+> market data replays deterministically through the event loop. The
+> Coinbase recorder still needs its 72-hour soak run. No orders reach a
+> broker or exchange. See [docs/roadmap.md](docs/roadmap.md).
 >
 > No strategy in this repository is claimed to be profitable. This is not
 > financial advice.
@@ -40,6 +35,7 @@ The project has three goals:
 | Recorder | `hte_market_recorder`: raw and normalized events to a versioned binary log with per-record CRC-32C, self-contained rotated files, disk budget, health log. `hte_log_inspect --verify-replay` proves byte-identical re-normalization. See [docs/operations/market_recorder.md](docs/operations/market_recorder.md) |
 | Nasdaq ITCH 5.0 | Zero-copy decoder for all 23 message types and an L3 order book for every stock. On a full real day (2019-01-30, 368 M messages): **151.8 M msg/s decode, 20.1 M msg/s decode + book**, zero inconsistencies, book drains to 0 at end of day. See [docs/adapters/nasdaq_itch.md](docs/adapters/nasdaq_itch.md) |
 | Event loop and replay | Timer-driven `ReplayLoop` on a simulated clock and `LiveLoop` fed by a wait-free SPSC queue. `hte_replay` proves deterministic replay with an output fingerprint. See [docs/benchmarks/phase6.md](docs/benchmarks/phase6.md) |
+| Order management | Simulated execution, mandatory risk checks, kill switch, journal, reconciliation and per-currency accounting. See [architecture](docs/architecture.md#oms-risk-and-portfolio-includehteoms-phase-7). |
 | L2 book | Snapshot and delta reconstruction with an explicit validity state machine that fails closed; best bid/offer, depth, crossed-book detection |
 | Matching engines | Price-time priority: limit and market orders, GTC/IOC/FOK, cancel, replace, partial fills, multiple instruments. A simple **reference** engine, plus a **pooled** engine (preallocated pools, intrusive FIFOs, open-addressing index) that makes **zero heap allocations** on the hot path and is differentially tested against the reference over 10⁸ random operations |
 
@@ -198,7 +194,7 @@ included. These are in-process engine numbers only (no networking).
 
 ```
 include/hte/      public headers (core/, market/, events/, orderbook/, matching/,
-                  data/, adapters/, net/, itch/)
+                  data/, adapters/, net/, itch/, oms/)
 apps/             hte_market_recorder, hte_log_inspect, hte_itch_replay, hte_replay
 src/              implementation
 tests/unit/       GoogleTest unit tests
@@ -222,7 +218,7 @@ Directories for later phases are added when their implementation starts.
   plus runtime activation.
 - Credentials never go in source control or logs. Use separate paper and
   live keys, and never grant withdrawal permission.
-- Every order will pass pre-trade risk checks, and failures default to closed.
+- Every simulated submit and replacement passes pre-trade risk checks.
 
 ## Contributing
 

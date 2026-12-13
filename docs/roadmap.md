@@ -37,7 +37,7 @@ The order below favours **depth in the trading core** over breadth:
 | 4  | Coinbase market data and recorder             | 🚧     |
 | 5  | Nasdaq ITCH parser and L3 book                | ✅     |
 | 6  | Event loop, deterministic replay, threading   | ✅     |
-| 7  | OMS, portfolio and risk                       | ⬜     |
+| 7  | OMS, portfolio and risk                       | ✅     |
 | 8  | Simulated exchange and backtesting            | ⬜     |
 | 9  | Alpaca market data (US equities)              | ⬜     |
 | 10 | Python bindings and research tooling          | ⬜     |
@@ -348,19 +348,53 @@ it can't detect).
   cancellation is a linear scan of pending timers.
 - The cross-CCD `pop_batch` regression has only a hypothesis so far.
 
-## Phase 7: OMS, portfolio and risk ⬜
+## Phase 7: OMS, portfolio and risk ✅
 
-- Order state machine covering pending, ack, reject, partial and full fills,
-  cancel races, replace, duplicate reports, unknown status and reconciliation
-- Order intent kept separate from accepted orders and from execution reports;
-  unique client order IDs; persistent execution journal
-- Per-currency cash, positions, and realized and unrealized P&L
-- Pre-trade risk covering every limit in AGENTS.md, plus a kill switch. It
-  fails closed, and no order path can bypass it.
-- Simulated execution gateway; failure-injection tests
+- ✅ `OrderManager` separates strategy intent, managed orders and venue
+  reports. Client IDs are never reused within a session. A CRC-protected
+  journal syncs requests before dispatch and reports before application.
+- ✅ Pending, acknowledged, rejected, partially filled, filled, canceled
+  and unknown states, including fills racing cancel and replace.
+- ✅ Per-currency cash, signed average-cost positions, realized and
+  unrealized P&L and separate quote-currency fees.
+- ✅ Mandatory checks on submits and replacements cover account trust,
+  trading status, data validity and age, instrument rules, price bands,
+  quantity, notional, inventory, cash, exposure, daily loss, rate and
+  unresolved execution state. A latched kill switch requests cancels.
+- ✅ Offline gateway with injected request loss, rejection, lost and
+  duplicate responses, ordered execution replay and status reconciliation.
 
-**Acceptance:** every OMS transition and every risk rule is covered by a
-test; failure-injection tests show no lost or duplicated orders.
+**Acceptance met.** The 33 OMS and portfolio tests exercise lifecycle
+transitions and risk rules. Injected losses resolve without resending a
+mutation. Missing fills recover in order with their original prices and
+fees. Duplicates leave quantities and cash unchanged. Repeating a failure
+sequence produces byte-identical journals. A fixed-seed 10,000-fill test
+checks cash and cost-basis conservation across fractional trades.
+
+On macOS ARM64, 286 tests passed in Apple Clang debug and release and in
+offline GCC 16 and LLVM 21 debug builds. ASan/UBSan and TSan each passed
+284 tests. Both omit the two allocation tests.
+
+Run the focused suite from the repository root with
+
+```sh
+cmake --preset debug && cmake --build --preset debug
+ctest --preset debug -R '^(Oms|Portfolio)\.'
+```
+
+**Known limitations**
+
+- The simulator accepts funded, long-only GTC limit orders and explicit
+  fills. Market orders, IOC/FOK, latency and liquidity models are outside
+  this phase. No external order endpoint exists.
+- Sessions start flat and stop admitting orders at UTC day rollover.
+  Account trust and current trading status come from the caller. No FX
+  conversion, equity calendar or corporate actions.
+- Reconciliation depends on an intact in-memory simulator history. The
+  journal supports audit, with no automatic restart or retransmission.
+- The correctness-first implementation retains session history, scans
+  orders and performs synchronous journal I/O. OMS latency and allocation
+  behavior have not been benchmarked. See [architecture](architecture.md).
 
 ## Phase 8: Simulated exchange and backtesting ⬜
 

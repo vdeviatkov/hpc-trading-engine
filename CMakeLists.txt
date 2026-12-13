@@ -56,6 +56,10 @@ add_library(hte_core
     src/market/instrument_registry.cpp
     src/matching/pooled_matching_engine.cpp
     src/matching/reference_matching_engine.cpp
+    src/oms/order_manager.cpp
+    src/oms/portfolio.cpp
+    src/oms/admission.cpp
+    src/oms/simulated_gateway.cpp
     src/orderbook/l2_book.cpp)
 add_library(hte::core ALIAS hte_core)
 
