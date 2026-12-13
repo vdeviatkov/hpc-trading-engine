@@ -26,7 +26,8 @@ public:
         RequestOutcome outcome = RequestOutcome::Process, Delivery delivery = Delivery::Normal);
     [[nodiscard]] std::expected<void, SimulationError> fill(ClientOrderId id, Price price,
                                                             Quantity quantity, Amount fee = {},
-                                                            Delivery delivery = Delivery::Normal);
+                                                            Delivery delivery = Delivery::Normal,
+                                                            Liquidity liquidity = Liquidity::Maker);
     [[nodiscard]] std::expected<void, SimulationError> expire(ClientOrderId id,
                                                               Delivery delivery = Delivery::Normal);
 

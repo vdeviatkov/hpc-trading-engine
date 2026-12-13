@@ -67,6 +67,9 @@ public:
 
     /// Next event, or std::nullopt when exhausted.
     virtual std::optional<TimedEvent> next() = 0;
+    /// True if a read failed or an incomplete file was encountered. Replay
+    /// diagnostics can inspect the prefix, but backtests require complete input.
+    [[nodiscard]] virtual bool incomplete() const noexcept { return false; }
 };
 
 struct ReplayStats {

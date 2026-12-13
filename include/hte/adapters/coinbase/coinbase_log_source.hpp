@@ -30,6 +30,9 @@ public:
     std::optional<TimedEvent> next() override;
 
     [[nodiscard]] const std::optional<std::string>& error() const noexcept { return error_; }
+    [[nodiscard]] bool incomplete() const noexcept override {
+        return error_.has_value() || truncated_;
+    }
     [[nodiscard]] const FeedHandlerStats* feed_stats() const noexcept;
 
 private:
@@ -43,6 +46,7 @@ private:
     std::unique_ptr<FeedHandler> handler_;
     std::deque<TimedEvent> pending_;
     std::optional<std::string> error_;
+    bool truncated_{};
 };
 
 }  // namespace hte::coinbase

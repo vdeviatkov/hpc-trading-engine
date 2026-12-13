@@ -40,6 +40,8 @@ include(Dependencies)
 # Core library
 # ---------------------------------------------------------------------------
 add_library(hte_core
+    src/backtest/backtest.cpp
+    src/backtest/report.cpp
     src/core/clock.cpp
     src/core/decimal.cpp
     src/core/thread.cpp

@@ -104,7 +104,8 @@ std::expected<void, SimulationError> SimulatedGateway::process_next(RequestOutco
 
 std::expected<void, SimulationError> SimulatedGateway::fill(ClientOrderId id, Price price,
                                                             Quantity quantity, Amount fee,
-                                                            Delivery delivery) {
+                                                            Delivery delivery,
+                                                            Liquidity liquidity) {
     const auto it = orders_.find(id);
     if (it == orders_.end() || it->second.leaves.is_zero()) {
         return std::unexpected(SimulationError::NotWorking);
@@ -121,7 +122,7 @@ std::expected<void, SimulationError> SimulatedGateway::fill(ClientOrderId id, Pr
     }
     order.leaves -= quantity;
     order.filled += quantity;
-    publish(ReportFill{id, history_.size() + 1, price, quantity, fee, Liquidity::Maker}, delivery);
+    publish(ReportFill{id, history_.size() + 1, price, quantity, fee, liquidity}, delivery);
     return {};
 }
 

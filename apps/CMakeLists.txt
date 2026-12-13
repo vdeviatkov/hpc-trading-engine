@@ -1,4 +1,8 @@
 # Offline tools (no networking).
+add_executable(hte_backtest backtest/main.cpp)
+target_link_libraries(hte_backtest PRIVATE hte::core)
+hte_configure_target(hte_backtest)
+
 add_executable(hte_log_inspect log_inspect/main.cpp)
 target_link_libraries(hte_log_inspect PRIVATE hte::coinbase)
 hte_configure_target(hte_log_inspect)

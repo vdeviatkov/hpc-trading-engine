@@ -344,7 +344,28 @@ for storage, retains session history and scans orders for reservations.
   repeated replays, and normalized vs raw replays, produce identical
   fingerprints.
 
-### Backtesting, Python (planned: Phases 8, 10)
+### Backtesting (`include/hte/backtest/`, Phase 8)
+
+`backtest::run` owns a single-threaded session on `ReplayLoop` and a
+`SimulatedClock`. The input registry and source outlive the call.
+`EventSource::incomplete()` distinguishes a truncated or unreadable source
+from normal exhaustion. A backtest rejects incomplete input even when the
+replay diagnostic can use a valid prefix.
+
+The session converts L2 batches, quotes or completed bars into actionable
+quotes. A strategy sees a read-only view and returns an optional intent.
+Every submission passes through the Phase 7 `OrderManager`. A successful
+admission reserves visible liquidity and fixes the simulated outcome
+immediately. Settlement timers carry these values, with no later market
+lookup for execution. The simulator publishes taker fills and expires any
+leaves. The OMS updates accounting and writes the journal. The session
+marks inventory, tracks equity and returns a deterministic report.
+
+`hte_backtest` is an offline command-line example using a single recorded
+instrument. [Backtesting](backtesting.md) covers the execution model,
+limitations, report definitions and reproducibility checks.
+
+### Python (planned, Phase 10)
 - Python bindings (nanobind) expose the core for research.
   Polars/DuckDB/Parquet handle datasets.
 
@@ -383,14 +404,14 @@ across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
 ## Build layout
 
 - `hte_core` (`hte::core`): primitives, instruments, events, books,
-  matching engines, the event log and simulated OMS. No third-party dependencies.
+  matching engines, the event log, simulated OMS and backtesting. No third-party dependencies.
 - `hte_coinbase` (`hte::coinbase`): Coinbase protocol and normalization
   (simdjson).
 - `hte_net` (`hte::net`): TLS WebSocket and HTTPS clients (Boost.Beast and
   OpenSSL; only when `HTE_BUILD_NETWORK=ON`).
 - `hte_itch` (`hte::itch`): ITCH L3 order book (the decoder is header-only).
 - `apps/`: `hte_market_recorder` (needs `hte_net`), `hte_log_inspect`,
-  `hte_itch_replay` (single-threaded or `--pipeline`), `hte_replay`.
+  `hte_itch_replay` (single-threaded or `--pipeline`), `hte_replay`, `hte_backtest`.
 - `benchmarks/`: `hte_benchmarks` (Google Benchmark) and `hte_spsc_bench`
   (pinned-thread queue throughput and latency).
 - `hte_unit_tests`: GoogleTest suite, registered with CTest.

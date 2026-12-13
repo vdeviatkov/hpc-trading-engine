@@ -38,7 +38,7 @@ The order below favours **depth in the trading core** over breadth:
 | 5  | Nasdaq ITCH parser and L3 book                | ✅     |
 | 6  | Event loop, deterministic replay, threading   | ✅     |
 | 7  | OMS, portfolio and risk                       | ✅     |
-| 8  | Simulated exchange and backtesting            | ⬜     |
+| 8  | Simulated exchange and backtesting            | ✅     |
 | 9  | Alpaca market data (US equities)              | ⬜     |
 | 10 | Python bindings and research tooling          | ⬜     |
 | 11 | Strategy research                             | ⬜     |
@@ -396,17 +396,37 @@ ctest --preset debug -R '^(Oms|Portfolio)\.'
   orders and performs synchronous journal I/O. OMS latency and allocation
   behavior have not been benchmarked. See [architecture](architecture.md).
 
-## Phase 8: Simulated exchange and backtesting ⬜
+## Phase 8: Simulated exchange and backtesting ✅
 
-- Book replay (from Phase 4 recordings), quote replay and bar replay
-- Fee, slippage, latency and fill models; queue-position approximation
-- No look-ahead: orders never fill against data that arrived after submission
-- Reproducible reports: P&L, Sharpe, Sortino, max drawdown, turnover, fees,
-  exposure, and a buy-and-hold comparison
-- Limitations of simulated fills documented explicitly
+- ✅ Offline `hte_backtest` and `backtest::run` on the Phase 6 replay loop
+  and Phase 7 OMS. L2 book, L1 quote and completed OHLCV bar inputs.
+- ✅ Displayed liquidity, competing volume, partial fills, expiry,
+  adverse tick slippage, basis-point fees and delayed settlement.
+- ✅ Fill terms fixed at submission. Later market observations cannot
+  improve a fill, supply more volume or execute a passive order.
+- ✅ Net, realized and unrealized P&L, fees, turnover, exposure, maximum
+  drawdown, Sharpe, Sortino and a buy-and-hold comparison.
+- ✅ [Run instructions, metrics and fill assumptions](backtesting.md).
 
-**Acceptance:** an end-to-end backtest on self-recorded Coinbase data is
-deterministic, and the look-ahead tests pass.
+**Acceptance met.** Two release runs on a self-recorded 45-second
+Coinbase log produced byte-identical reports and execution journals.
+The BTC-USD run saw 762 actionable observations and nine fills. The
+same output was reproduced on Apple Clang, GCC 16 and LLVM 21 debug
+builds on macOS ARM64. The 15 new tests cover no look-ahead, fee
+rounding, partial fills, risk rejection, input integrity and report
+determinism. All 301 tests passed in debug and release, with 299 under
+each sanitizer configuration.
+
+**Known limitations**
+
+- One instrument and UTC day per run. The example is an execution
+  exercise. The short recording establishes reproducibility only.
+- Competition for displayed top-of-book size is an approximation.
+  No passive fills, intrabar paths, market impact or deeper-level sweeps.
+  Settlement latency cannot change a reserved price or quantity.
+- The final mark is the last valid bid. Ratios use irregular event-time
+  returns and are unannualized. The hold comparison uses the first
+  executed buy. No FX, venue calendars or corporate actions.
 
 ## Phase 9: Alpaca market data (US equities) ⬜
 

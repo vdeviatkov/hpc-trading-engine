@@ -35,6 +35,7 @@ bool RawLogEventSource::pump() {
         LogRecord record;
         const LogReadStatus status = reader_->next(record);
         if (status == LogReadStatus::End || status == LogReadStatus::TruncatedTail) {
+            truncated_ = truncated_ || status == LogReadStatus::TruncatedTail;
             reader_.reset();
             continue;
         }

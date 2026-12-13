@@ -26,6 +26,10 @@ public:
 
     std::optional<TimedEvent> next() override;
 
+    [[nodiscard]] bool incomplete() const noexcept override {
+        return error_.has_value() || truncated_files_ != 0;
+    }
+
     /// Set when replay stopped because a file could not be trusted.
     [[nodiscard]] const std::optional<std::string>& error() const noexcept { return error_; }
     /// Instrument definitions seen so far (deduplicated by id).
