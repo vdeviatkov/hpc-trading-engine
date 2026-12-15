@@ -103,8 +103,10 @@ numbers (Alpaca). Both are parsed from their textual form, never via
   It is populated at startup and read-only afterwards.
 - The same pair on two venues (BTC-USD on Coinbase and on Alpaca) is two
   instruments.
-- **Not yet implemented:** exchange trading calendars (NYSE/Nasdaq sessions,
-  holidays, early closes) and loading reference data from venue APIs.
+- The Coinbase adapter loads product reference data over REST. The Alpaca
+  adapter requires instrument increments and minimums at startup. Its
+  calendar supplies regular NYSE/Nasdaq sessions, holidays and early closes.
+  Session and halt changes reach the core as instrument status events.
 
 ### Normalized events: `include/hte/events/` (implemented, Phase 1)
 
@@ -196,9 +198,23 @@ Adapters are split so that protocol logic is testable offline:
     reconnects with exponential backoff and jitter, and a periodic tick.
   - `net::https_get` does a blocking GET with a hard deadline.
   - Both use TLS 1.2+, peer and hostname verification, and SNI.
-- Alpaca (`src/adapters/alpaca/`, Phase 9): US equities market data (IEX
-  feed on free plans; full SIP needs a paid subscription), paper and live
-  execution.
+  - Both transports accept optional request headers. A WebSocket can
+    defer subscription until a message confirms authentication. Coinbase
+    keeps its immediate subscription behavior.
+- **Alpaca market data** (`hte_alpaca`, simdjson, no networking)
+  - A single-threaded `alpaca::Feed` owns pagination or streaming state,
+    the validated core session and the halt state of one USD equity.
+    REST pages and WebSocket arrays become quotes, completed minute bars
+    and status events. Malformed data faults the feed. Prices come from
+    the original JSON tokens through `parse_fixed<Price>`.
+  - The optional `hte_alpaca_data` client fetches the paper calendar and
+    IEX data via `hte_net`. It records normalized events in receive order.
+    Streaming uses the local clock. Historical quotes use exchange time,
+    and bars become available at interval end. Historical halt intervals
+    can be supplied separately. A stream disconnect ends the run.
+  - Only the completed event log crosses into offline replay. No execution
+    gateway is linked to the collector. See [Alpaca](adapters/alpaca.md)
+    for sources, unit conventions, calendar filtering and limitations.
 - Every adapter must be implemented from official documentation only.
 
 ### Nasdaq ITCH: `include/hte/itch/` (Phase 5)

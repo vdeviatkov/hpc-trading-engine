@@ -77,6 +77,11 @@ hte_configure_target(hte_core)
 # ---------------------------------------------------------------------------
 # Venue adapters (protocol parsing and normalization; no networking)
 # ---------------------------------------------------------------------------
+add_library(hte_alpaca src/adapters/alpaca/market_data.cpp)
+add_library(hte::alpaca ALIAS hte_alpaca)
+target_link_libraries(hte_alpaca PUBLIC hte::core PRIVATE simdjson::simdjson)
+hte_configure_target(hte_alpaca)
+
 add_library(hte_coinbase
     src/adapters/coinbase/coinbase_feed_handler.cpp
     src/adapters/coinbase/coinbase_log_source.cpp

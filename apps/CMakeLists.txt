@@ -18,6 +18,10 @@ hte_configure_target(hte_itch_replay)
 
 # Live connectivity.
 if(HTE_BUILD_NETWORK)
+    add_executable(hte_alpaca_data alpaca_data/main.cpp)
+    target_link_libraries(hte_alpaca_data PRIVATE hte::alpaca hte::net)
+    hte_configure_target(hte_alpaca_data)
+
     add_executable(hte_market_recorder market_recorder/main.cpp)
     target_link_libraries(hte_market_recorder PRIVATE hte::coinbase hte::net)
     hte_configure_target(hte_market_recorder)

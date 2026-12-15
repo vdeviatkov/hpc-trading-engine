@@ -8,8 +8,9 @@ Its statistics on a short sample do not establish profitability.
 ## Run and compare
 
 Use a self-recorded file with instrument definitions and normalized events.
-The [recorder runbook](operations/market_recorder.md) describes how to
-create one. The sample below uses the local Phase 4 recording. Substitute
+See the [Coinbase recorder runbook](operations/market_recorder.md) or the
+[Alpaca collection guide](adapters/alpaca.md) for recording instructions.
+The sample below uses the local Phase 4 Coinbase recording. Substitute
 a different file as needed. Each journal requires a new path.
 
 ```sh
@@ -56,8 +57,10 @@ A failed run may leave an audit journal. Use a new path for the next run.
 
 - Market events arrive in recorded receive order. Frame and event receive
   times must agree. Exchange-session instruments start closed and need
-  explicit trading status. Session calendars and corporate actions remain
-  unsupported. Continuous instruments start enabled until a status change.
+  explicit trading status. The Alpaca collector applies the exchange
+  calendar before replay. Historical halts require separate input.
+  Corporate actions remain unsupported. Continuous instruments start
+  enabled until a status change.
 - L2 reconstruction uses the reference book. The strategy runs one
   nanosecond after a batch of equal receive times, before any event at that
   next timestamp. This avoids trading on intermediate deltas. Resets block

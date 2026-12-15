@@ -24,7 +24,8 @@ namespace {
 // beast::tcp_stream timeouts apply only to asynchronous operations, so a
 // synchronous implementation could hang forever on a stalled peer.
 asio::awaitable<HttpResponse> get(asio::ssl::context& tls, std::string host, std::string port,
-                                  std::string target, std::chrono::milliseconds timeout) {
+                                  std::string target, std::chrono::milliseconds timeout,
+                                  const HttpHeaders& headers) {
     auto executor = co_await asio::this_coro::executor;
     tcp::resolver resolver{executor};
     beast::ssl_stream<beast::tcp_stream> stream{executor, tls};
@@ -41,6 +42,9 @@ asio::awaitable<HttpResponse> get(asio::ssl::context& tls, std::string host, std
     request.set(http::field::host, host);
     request.set(http::field::user_agent, "hpc-trading-engine/0.1");
     request.set(http::field::accept, "application/json");
+    for (const auto& [name, value] : headers) {
+        request.set(name, value);
+    }
     co_await http::async_write(stream, request, use_awaitable);
 
     beast::flat_buffer buffer;
@@ -60,13 +64,14 @@ asio::awaitable<HttpResponse> get(asio::ssl::context& tls, std::string host, std
 
 std::expected<HttpResponse, std::string> https_get(const std::string& host, const std::string& port,
                                                    const std::string& target,
-                                                   std::chrono::milliseconds timeout) {
+                                                   std::chrono::milliseconds timeout,
+                                                   const HttpHeaders& headers) {
     try {
         asio::io_context io;
         auto tls = detail::make_client_tls_context();
         std::optional<HttpResponse> result;
         std::exception_ptr failure;
-        asio::co_spawn(io, get(tls, host, port, target, timeout),
+        asio::co_spawn(io, get(tls, host, port, target, timeout, headers),
                        [&](std::exception_ptr error, HttpResponse response) {
                            failure = error;
                            if (!error) {

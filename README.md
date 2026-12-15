@@ -12,12 +12,12 @@ The project has three goals:
 3. Optional automated trading with strict risk controls. Live trading is off
    by default.
 
-> **Phase 8 complete.** The [offline backtester](docs/backtesting.md) replays
-> L2 books, quotes and bars through the risk checks, OMS and portfolio.
-> A self-recorded Coinbase replay produced byte-identical reports and
-> execution journals across three compilers on macOS. The
-> Coinbase recorder still needs its 72-hour soak run. No orders reach a
-> broker or exchange. See [docs/roadmap.md](docs/roadmap.md).
+> **Phase 9 complete.** The [Alpaca adapter](docs/adapters/alpaca.md)
+> collects IEX quotes and minute bars. Offline tests replay both through
+> the [backtester](docs/backtesting.md) with session and halt checks.
+> Authenticated Alpaca collection remains unverified. The Coinbase
+> recorder still needs its 72-hour soak run. No orders reach a broker
+> or exchange. See [docs/roadmap.md](docs/roadmap.md).
 >
 > No strategy in this repository is claimed to be profitable. This is not
 > financial advice.
@@ -32,6 +32,7 @@ The project has three goals:
 | Instruments | Tick, lot, min size and session metadata, validation, and a dense-id registry keyed by (venue, symbol) |
 | Events | Normalized trade, quote, L2 level, book reset, bar, status and timer events (trivially copyable PODs) |
 | Clocks | `RealtimeClock` for live and `SimulatedClock` (monotonic, manually advanced) for deterministic backtests |
+| Alpaca market data | [hte_alpaca_data](docs/adapters/alpaca.md) imports historical data or streams quotes, bars and trading statuses for one equity session |
 | Coinbase market data | Level2 and trades from `wss://advanced-trade-ws.coinbase.com`, normalized with per-connection sequence checks; books reset and resync on any gap or malformed data. Reference data comes from the venue's REST API. See [docs/adapters/coinbase.md](docs/adapters/coinbase.md) |
 | Recorder | `hte_market_recorder`: raw and normalized events to a versioned binary log with per-record CRC-32C, self-contained rotated files, disk budget, health log. `hte_log_inspect --verify-replay` proves byte-identical re-normalization. See [docs/operations/market_recorder.md](docs/operations/market_recorder.md) |
 | Nasdaq ITCH 5.0 | Zero-copy decoder for all 23 message types and an L3 order book for every stock. On a full real day (2019-01-30, 368 M messages): **151.8 M msg/s decode, 20.1 M msg/s decode + book**, zero inconsistencies, book drains to 0 at end of day. See [docs/adapters/nasdaq_itch.md](docs/adapters/nasdaq_itch.md) |
@@ -197,9 +198,10 @@ included. These are in-process engine numbers only (no networking).
 ```
 include/hte/      public headers (core/, market/, events/, orderbook/, matching/,
                   data/, adapters/, net/, itch/, oms/, backtest/)
-apps/             hte_market_recorder, hte_log_inspect, hte_itch_replay, hte_replay, hte_backtest
+apps/             hte_alpaca_data, hte_market_recorder, hte_log_inspect, hte_itch_replay, hte_replay, hte_backtest
 src/              implementation
 tests/unit/       GoogleTest unit tests
+tests/fixtures/   Synthetic venue responses for offline tests
 benchmarks/       Google Benchmark microbenchmarks
 cmake/            compiler options, sanitizers, dependencies
 docs/             architecture and roadmap

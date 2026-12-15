@@ -11,6 +11,7 @@
 
 #include "hte/core/clock.hpp"
 #include "hte/core/time.hpp"
+#include "hte/net/https_client.hpp"
 
 namespace hte::net {
 
@@ -18,7 +19,11 @@ struct WebSocketConfig {
     std::string host;
     std::string port = "443";
     std::string target = "/";
-    /// Text messages sent, in order, right after each successful handshake.
+    HttpHeaders handshake_headers{};
+    /// When provided, defer subscription until this predicate returns
+    /// true after a message callback (e.g. authentication confirmed).
+    std::function<bool()> subscribe_when{};
+    /// Text messages sent in order, once per connection.
     std::vector<std::string> subscribe_messages;
     /// No message received for this long => connection considered stale and
     /// dropped (then reconnected).
@@ -43,7 +48,7 @@ struct WebSocketStats {
 
 /// Callbacks run on the client's thread (the one calling run()).
 struct WebSocketCallbacks {
-    /// After the handshake and subscribe messages were sent.
+    /// After the handshake and any immediate subscription writes.
     std::function<void()> on_connected;
     /// Each text/binary message; `receive_time` is taken right after the
     /// read completes. `message` is valid only during the call.

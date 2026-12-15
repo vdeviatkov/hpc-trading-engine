@@ -39,7 +39,7 @@ The order below favours **depth in the trading core** over breadth:
 | 6  | Event loop, deterministic replay, threading   | ✅     |
 | 7  | OMS, portfolio and risk                       | ✅     |
 | 8  | Simulated exchange and backtesting            | ✅     |
-| 9  | Alpaca market data (US equities)              | ⬜     |
+| 9  | Alpaca market data (US equities)              | ✅     |
 | 10 | Python bindings and research tooling          | ⬜     |
 | 11 | Strategy research                             | ⬜     |
 | 12 | Paper trading                                 | ⬜     |
@@ -426,17 +426,37 @@ each sanitizer configuration.
   Settlement latency cannot change a reserved price or quantity.
 - The final mark is the last valid bid. Ratios use irregular event-time
   returns and are unannualized. The hold comparison uses the first
-  executed buy. No FX, venue calendars or corporate actions.
+  executed buy. No FX or corporate actions. Venue calendars are applied
+  upstream by the Phase 9 adapter.
 
-## Phase 9: Alpaca market data (US equities) ⬜
+## Phase 9: Alpaca market data (US equities) ✅
 
-- Historical bars and quotes over REST; live WebSocket (IEX on the free plan)
-- US equity trading calendar: sessions, holidays, early closes and halts
-- Corporate actions and data adjustment semantics, handled or documented as unsupported
-- Built strictly from official documentation, with fixture-based tests
+- ✅ Paginated IEX historical quotes and raw minute bars, plus WebSocket
+  quotes, minute bars and trading status. No execution routes.
+- ✅ NYSE and Nasdaq core sessions from the paper calendar, including
+  holidays and early closes. Streaming halts and optional independently
+  sourced historical halt intervals.
+- ✅ [Protocol sources, collection and replay instructions](adapters/alpaca.md)
+  and synthetic, documentation-derived fixtures.
 
-**Acceptance:** equities bars and quotes replay through the Phase 8
-backtester, and session boundaries are respected.
+**Acceptance met.** Historical quotes and bars replayed through the
+event log, Phase 8 backtester and OMS. The tests verified callback times,
+fills, final marks and exact P&L on a shortened session. The 13 new tests
+also cover DST, malformed input, pagination, authentication state and
+halts. On macOS ARM64 all 314 tests passed in debug and release, and
+312 passed under each sanitizer configuration. GCC 16 and LLVM 21 also
+passed all 314 tests with networking disabled.
+
+**Known limitations**
+
+- One USD equity and regular session per file. Reference quantities and
+  increments are supplied by the operator. Authenticated REST and
+  WebSocket collection have not been verified against Alpaca.
+- Historical availability is modeled at quote time or bar completion.
+  A historical run without halt input models only the calendar. The
+  stream cannot recover a status change before subscription.
+- No corporate actions, price adjustments, symbol mapping, extended
+  hours, quote-condition filtering or late bar corrections.
 
 ## Phase 10: Python bindings and research tooling ⬜
 

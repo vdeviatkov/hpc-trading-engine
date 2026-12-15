@@ -58,6 +58,13 @@ struct WebSocketClient::Impl {
         }
     }
 
+    asio::awaitable<void> subscribe(WsStream& stream) {
+        for (const std::string& message : config.subscribe_messages) {
+            stream.text(true);
+            co_await stream.async_write(asio::buffer(message), use_awaitable);
+        }
+    }
+
     /// Runs one connection to completion; returns the reason it ended.
     asio::awaitable<std::string> run_connection() {
         ++stats.connect_attempts;
@@ -81,15 +88,19 @@ struct WebSocketClient::Impl {
             timeouts.idle_timeout = config.stale_timeout;
             timeouts.keep_alive_pings = false;  // stale = no venue data, not no pong
             stream.set_option(timeouts);
-            stream.set_option(websocket::stream_base::decorator([](websocket::request_type& req) {
-                req.set(beast::http::field::user_agent, "hpc-trading-engine/0.1");
-            }));
+            stream.set_option(
+                websocket::stream_base::decorator([this](websocket::request_type& req) {
+                    for (const auto& [name, value] : config.handshake_headers) {
+                        req.set(name, value);
+                    }
+                    req.set(beast::http::field::user_agent, "hpc-trading-engine/0.1");
+                }));
             stream.read_message_max(config.max_message_bytes);
             co_await stream.async_handshake(config.host, config.target, use_awaitable);
 
-            for (const std::string& message : config.subscribe_messages) {
-                stream.text(true);
-                co_await stream.async_write(asio::buffer(message), use_awaitable);
+            bool subscribed = !config.subscribe_when;
+            if (subscribed) {
+                co_await subscribe(stream);
             }
             ++stats.connections;
             is_connected = true;
@@ -111,6 +122,10 @@ struct WebSocketClient::Impl {
                         received);
                 }
                 buffer.consume(buffer.size());
+                if (!stopping && !reconnect_reason && !subscribed && config.subscribe_when()) {
+                    co_await subscribe(stream);
+                    subscribed = true;
+                }
                 if (std::chrono::steady_clock::now() - connected_at > config.stable_after) {
                     current_backoff = config.initial_backoff;
                 }
