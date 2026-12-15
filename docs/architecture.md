@@ -402,6 +402,26 @@ limitations, report definitions and reproducibility checks.
 - [Research guide](research.md) covers setup, validation, examples and
   limits on what the timing checks can establish.
 
+### Strategy research (`include/hte/strategy/`, Phase 11)
+
+- `strategy::Policy` is a single-owner callback on the replay thread.
+  It receives an actionable quote and settled position, updates bounded
+  indicator history and proposes at most one intent. The backtester
+  retains exclusive ownership of admission, fills and accounting.
+- `Config::measure_from` gates submissions and performance measurement
+  by receive time. Earlier views warm the indicators with a flat portfolio.
+  An optional reference instrument has a separate L2 book. The primary
+  timer reads both books after each equal-time batch. Stale, unavailable
+  and crossed reference quotes are withheld. The reference instrument
+  cannot receive orders in that run.
+- `hte_study` replays a validation prefix twice per family and selects
+  by exact net P&L. It freezes all choices before the test runs. Each
+  trial has its own policy, OMS, journal and simulated clock. Pairs use
+  two independent accounts with swapped primary and reference instruments.
+  The maker uses sequential passive limits after an inventory purchase.
+  The simulator provides no passive executions. See the
+  [study protocol and results](strategy_research.md).
+
 ## Threading model (Phase 6)
 
 **Decision: run-to-completion core.** One pinned thread owns all engine
@@ -437,7 +457,7 @@ across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
 ## Build layout
 
 - `hte_core` (`hte::core`): primitives, instruments, events, books,
-  matching engines, the event log, simulated OMS and backtesting. No third-party dependencies.
+  matching engines, the event log, simulated OMS, backtesting and strategy policies. No third-party dependencies.
 - `_hte` and `hte.py` are built under `build/research/python` by the
   `research` preset with `HTE_BUILD_PYTHON=ON` and networking disabled.
 - `hte_alpaca` (`hte::alpaca`) parses equity sessions and IEX data.
@@ -447,7 +467,7 @@ across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
   OpenSSL; only when `HTE_BUILD_NETWORK=ON`).
 - `hte_itch` (`hte::itch`): ITCH L3 order book (the decoder is header-only).
 - `apps/`: `hte_market_recorder` (needs `hte_net`), `hte_log_inspect`,
-  `hte_itch_replay` (single-threaded or `--pipeline`), `hte_replay`, `hte_backtest`.
+  `hte_itch_replay` (single-threaded or `--pipeline`), `hte_replay`, `hte_backtest`, `hte_study`.
 - `benchmarks/`: `hte_benchmarks` (Google Benchmark) and `hte_spsc_bench`
   (pinned-thread queue throughput and latency).
 - `hte_unit_tests`: GoogleTest suite, registered with CTest.

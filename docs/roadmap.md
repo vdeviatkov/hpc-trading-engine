@@ -41,7 +41,7 @@ The order below favours **depth in the trading core** over breadth:
 | 8  | Simulated exchange and backtesting            | ✅     |
 | 9  | Alpaca market data (US equities)              | ✅     |
 | 10 | Python bindings and research tooling          | ✅     |
-| 11 | Strategy research                             | ⬜     |
+| 11 | Strategy research                             | ✅     |
 | 12 | Paper trading                                 | ⬜     |
 | 13 | Optional live trading                         | ⬜     |
 
@@ -489,13 +489,29 @@ ASan/UBSan and TSan each passed 314 tests on the native path.
 - The backtester retains the single-instrument, single-day CLI limits
   and cost model. The sample verifies reproducibility only.
 
-## Phase 11: Strategy research ⬜
+## Phase 11: Strategy research ✅
 
-- Moving-average crossover, momentum, mean reversion, pairs trading,
-  volatility breakout, order-book imbalance, inventory-aware market making,
-  and optional ML signals
-- None is assumed profitable. Each comes with an out-of-sample evaluation net
-  of costs, and parameters are never tuned on the test set.
+- ✅ Moving-average crossover, momentum, mean reversion, long-only pairs,
+  volatility breakout, book imbalance and inventory-aware quoting.
+- ✅ `hte_study` evaluates two validation settings per family and freezes
+  all choices before testing. Every order goes through the simulated OMS.
+  [Study protocol, commands and results](strategy_research.md).
+
+**Acceptance met.** On the local Phase 4 recording all seven held-out
+results were negative after costs. The CSV and 24 journals reproduced
+byte for byte on Apple Clang, GCC 16 and LLVM 21. A synthetic test
+changed only the test suffix and verified unchanged validation journals
+and settings. On macOS ARM64 all 325 debug and release tests passed,
+with 323 under each sanitizer and 326 in each compiler's research build.
+
+**Known limitations**
+
+- One 45-second sample with roughly 14 seconds held out. This verifies
+  the procedure only. No profitability or statistical significance claim.
+- The pairs variant uses separately funded long-only accounts. The
+  maker's only modeled fill is an initial taker purchase. Passive fill
+  quality and spread capture are unmeasured.
+- One UTC day of continuous crypto L2. Optional ML signals are deferred.
 
 ## Phase 12: Paper trading ⬜
 

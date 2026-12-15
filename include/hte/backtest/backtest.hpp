@@ -22,6 +22,9 @@ struct Config {
     std::uint32_t fee_bps{};
     std::uint32_t slippage_ticks{};
     Quantity queue_ahead;  // competing volume with priority at the touch
+    // Earlier observations prime the strategy only. No submissions or marks.
+    Timestamp measure_from{Timestamp::min()};
+    InstrumentId reference{};  // optional read-only continuous L2 instrument
 };
 
 struct View {
@@ -29,6 +32,9 @@ struct View {
     QuoteEvent quote;
     oms::Position position;
     Amount cash;
+    std::optional<QuoteEvent> reference{};
+    bool warming_up{};
+    bool discontinuity{};  // reset or unavailable market since the prior view
 };
 
 /// Called once per actionable observation on the replay thread. The only

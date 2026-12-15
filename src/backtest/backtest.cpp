@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <utility>
 
 #include "hte/orderbook/l2_book.hpp"
 
@@ -142,6 +143,7 @@ public:
           strategy_{strategy},
           clock_{clock},
           book_{inst.id},
+          reference_{config.reference},
           performance_{cfg_.initial_cash},
           trading_{inst.spec.session == SessionType::Continuous} {}
 
@@ -163,6 +165,7 @@ public:
                                  context);
             } else {
                 manager_->invalidate(inst_.id);
+                discontinuity_ = true;
             }
         } else {
             auto node = pending_.extract(timer.timer_id);
@@ -197,6 +200,8 @@ public:
 
 private:
     Result consume(const MarketEvent& event, EventContext& context);
+    Result update_reference(const MarketEvent& event);
+    std::optional<QuoteEvent> reference_quote(Timestamp now) const;
     Result observe(const QuoteEvent& quote, EventContext& context);
     Result settle(const Outcome& result);
     const InstrumentRegistry& registry_;
@@ -206,6 +211,10 @@ private:
     const Strategy& strategy_;
     const Clock& clock_;
     L2Book book_;
+    L2Book reference_;
+    EventHeader reference_header_{};
+    bool reference_trading_{true};
+    bool discontinuity_{};
     Performance performance_;
     bool trading_;
     std::optional<oms::OrderManager> manager_;
@@ -219,6 +228,51 @@ private:
     Report report_{};
 };
 
+// A secondary book supplies information only. It is read at the primary
+// book timer, after all messages sharing that receive timestamp.
+Result Session::update_reference(const MarketEvent& event) {
+    if (const auto* status = std::get_if<InstrumentStatusEvent>(&event)) {
+        reference_trading_ = status->status == TradingStatus::Trading;
+        discontinuity_ = true;
+        if (!reference_trading_) {
+            reference_.invalidate();
+        }
+        return {};
+    }
+    if (const auto* reset = std::get_if<BookResetEvent>(&event)) {
+        discontinuity_ = true;
+        if (!reference_.apply(*reset)) {
+            return std::unexpected(Error::InvalidMarket);
+        }
+    } else if (const auto* level = std::get_if<BookLevelUpdate>(&event)) {
+        const auto* inst = registry_.find(cfg_.reference);
+        if (!is_valid_price(inst->spec, level->price) || !reference_.apply(*level)) {
+            return std::unexpected(Error::InvalidMarket);
+        }
+    } else if (const auto* end = std::get_if<BookSnapshotEndEvent>(&event)) {
+        if (!reference_.apply(*end)) {
+            return std::unexpected(Error::InvalidMarket);
+        }
+    } else {
+        return {};
+    }
+    reference_header_ = header_of(event);
+    return {};
+}
+
+std::optional<QuoteEvent> Session::reference_quote(Timestamp now) const {
+    if (!reference_trading_ || !reference_.is_tradable()) {
+        return {};
+    }
+    const auto bid = reference_.best_bid();
+    const auto ask = reference_.best_ask();
+    const auto age = checked_sub(to_unix_nanos(now), to_unix_nanos(reference_header_.receive_time));
+    if (!bid || !ask || !age || *age < 0 || *age > cfg_.limits.max_quote_age.count()) {
+        return {};
+    }
+    return QuoteEvent{reference_header_, bid->price, bid->quantity, ask->price, ask->quantity};
+}
+
 Result Session::consume(const MarketEvent& event, EventContext& context) {
     const auto& header = header_of(event);
     const auto now = context.now();
@@ -227,6 +281,9 @@ Result Session::consume(const MarketEvent& event, EventContext& context) {
     }
     if (!registry_.find(header.instrument)) {
         return std::unexpected(Error::InvalidMarket);
+    }
+    if (header.instrument == cfg_.reference) {
+        return update_reference(event);
     }
     if (header.instrument != inst_.id) {
         return {};
@@ -247,11 +304,13 @@ Result Session::consume(const MarketEvent& event, EventContext& context) {
         return std::unexpected(Error::InvalidTime);
     }
     if (const auto* status = std::get_if<InstrumentStatusEvent>(&event)) {
+        discontinuity_ = true;
         trading_ = status->status == TradingStatus::Trading;
         manager_->invalidate(inst_.id);
         return {};
     }
     if (const auto* reset = std::get_if<BookResetEvent>(&event)) {
+        discontinuity_ = true;
         manager_->invalidate(inst_.id);
         consumed_.clear();
         if (!book_.apply(*reset)) {
@@ -320,12 +379,19 @@ Result Session::observe(const QuoteEvent& quote, EventContext& context) {
         return std::unexpected(Error::InvalidMarket);
     }
     if (!trading_ || !quote.has_bid() || !quote.has_ask() || quote.is_crossed_or_locked()) {
+        discontinuity_ = true;
         manager_->invalidate(inst_.id);
         return {};
     }
     if (!is_valid_price(inst_.spec, quote.bid_price) ||
         !is_valid_price(inst_.spec, quote.ask_price)) {
         return std::unexpected(Error::InvalidMarket);
+    }
+    const auto reference = reference_quote(context.now());
+    const bool reset = std::exchange(discontinuity_, false);
+    if (quote.header.receive_time < cfg_.measure_from) {
+        (void)strategy_({context.now(), quote, {}, cfg_.initial_cash, reference, true, reset});
+        return {};
     }
     manager_->update_market(quote, TradingStatus::Trading);
     ++report_.observations;
@@ -334,8 +400,8 @@ Result Session::observe(const QuoteEvent& quote, EventContext& context) {
     if (auto result = performance_.mark(report_, manager_->portfolio(), inst_); !result) {
         return result;
     }
-    const auto intent =
-        strategy_({context.now(), quote, manager_->portfolio().position(inst_.id), report_.cash});
+    const auto intent = strategy_({context.now(), quote, manager_->portfolio().position(inst_.id),
+                                   report_.cash, reference, false, reset});
     if (!intent) {
         return {};
     }
@@ -409,6 +475,14 @@ std::expected<Report, Error> run(EventSource& source, const InstrumentRegistry& 
                                  const Config& config, const std::filesystem::path& journal,
                                  const Strategy& strategy) {
     const auto* inst = registry.find(config.instrument);
+    if (config.reference.is_valid()) {
+        const auto* ref = registry.find(config.reference);
+        if (!inst || !ref || ref == inst || config.feed != Feed::Book ||
+            ref->spec.session != SessionType::Continuous ||
+            ref->spec.quote_asset != inst->spec.quote_asset) {
+            return std::unexpected(Error::InvalidConfig);
+        }
+    }
     if (!inst || !strategy || !config.initial_cash.is_positive() || config.report_latency < 0ns ||
         config.fee_bps > 10000 || config.queue_ahead.is_negative() ||
         !is_multiple_of(config.queue_ahead, inst->spec.lot_size) || config.feed > Feed::Bar) {

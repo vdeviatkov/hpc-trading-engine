@@ -6,6 +6,23 @@
 
 namespace hte::backtest {
 
+std::expected<Config, Error> exercise_config(const Instrument& inst, Feed feed, Quantity clip) {
+    using namespace std::chrono_literals;
+    if (!validate(inst.spec) || !is_valid_order_quantity(inst.spec, clip)) {
+        return std::unexpected(Error::InvalidConfig);
+    }
+    const auto cash = *Amount::from_units(10'000);
+    // Reserve up to 10 quote units of fees per requested clip, rounded up
+    // per lot. The actual model charges 5 bps of each execution.
+    const auto lots = clip.raw() / inst.spec.lot_size.raw();
+    const auto fee_cap =
+        Amount::from_raw(*checked_div(Amount::from_units(10)->raw(), lots, RoundingMode::Up));
+    const oms::AdmissionLimits limits{
+        clip, cash, clip, *Amount::from_units(20'000), *Amount::from_units(500), fee_cap, 500,
+        2,    2s,   1s};
+    return Config{inst.id, feed, cash, limits, 5ms, 5, 1, inst.spec.lot_size};
+}
+
 std::expected<RecordingResult, Error> run_recording(
     const std::filesystem::path& path, std::string_view symbol, Feed feed, Quantity clip,
     const std::filesystem::path& journal, std::optional<std::span<const ScheduledOrder>> orders) {
@@ -25,7 +42,7 @@ std::expected<RecordingResult, Error> run_recording(
         }
     }
     const auto* inst = registry.find(selected);
-    if (!inst || !is_valid_order_quantity(inst->spec, clip)) {
+    if (!inst) {
         return std::unexpected(Error::InvalidConfig);
     }
     if (orders && (!std::ranges::is_sorted(*orders, {}, &ScheduledOrder::available) ||
@@ -35,16 +52,10 @@ std::expected<RecordingResult, Error> run_recording(
         return std::unexpected(Error::InvalidConfig);
     }
     std::size_t index = 0;
-    const auto cash = *Amount::from_units(10'000);
-    // Reserve up to 10 quote units of fees per requested clip, rounded up
-    // per lot. The actual model charges 5 bps of each execution.
-    const auto lots = clip.raw() / inst->spec.lot_size.raw();
-    const auto fee_cap =
-        Amount::from_raw(*checked_div(Amount::from_units(10)->raw(), lots, RoundingMode::Up));
-    const oms::AdmissionLimits limits{
-        clip, cash, clip, *Amount::from_units(20'000), *Amount::from_units(500), fee_cap, 500,
-        2,    2s,   1s};
-    const backtest::Config config{selected, feed, cash, limits, 5ms, 5, 1, inst->spec.lot_size};
+    const auto config = exercise_config(*inst, feed, clip);
+    if (!config) {
+        return std::unexpected(config.error());
+    }
     std::optional<Timestamp> previous;
     auto strategy = [&](const backtest::View& view) -> std::optional<oms::OrderIntent> {
         if (orders) {
@@ -74,7 +85,7 @@ std::expected<RecordingResult, Error> run_recording(
                                 *price,           buy ? clip : view.position.quantity};
     };
     LogEventSource source{files};
-    auto report = run(source, registry, config, journal, strategy);
+    auto report = run(source, registry, *config, journal, strategy);
     if (!report) {
         return std::unexpected(report.error());
     }

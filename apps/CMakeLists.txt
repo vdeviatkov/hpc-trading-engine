@@ -1,4 +1,8 @@
 # Offline tools (no networking).
+add_executable(hte_study study/main.cpp)
+target_link_libraries(hte_study PRIVATE hte::core)
+hte_configure_target(hte_study)
+
 add_executable(hte_backtest backtest/main.cpp)
 target_link_libraries(hte_backtest PRIVATE hte::core)
 hte_configure_target(hte_backtest)

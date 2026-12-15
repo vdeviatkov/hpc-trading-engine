@@ -20,6 +20,10 @@ struct RecordingResult {
     std::size_t unused_orders{};
 };
 
+/// Shared offline risk, latency, liquidity and fee model for one clip.
+[[nodiscard]] std::expected<Config, Error> exercise_config(const Instrument& inst, Feed feed,
+                                                           Quantity clip);
+
 /// Single-threaded CLI/Python execution exercise with the same risk and cost
 /// assumptions. A missing schedule selects the alternating CLI exercise.
 /// An explicitly empty schedule only observes the market.

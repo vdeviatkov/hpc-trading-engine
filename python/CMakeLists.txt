@@ -17,7 +17,8 @@ if(HTE_BUILD_TESTS)
     hte_configure_target(hte_research_fixture)
     add_test(NAME Python.Research
         COMMAND "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/python/test_research.py"
-                "$<TARGET_FILE:hte_research_fixture>" "$<TARGET_FILE:hte_backtest>")
+                "$<TARGET_FILE:hte_research_fixture>" "$<TARGET_FILE:hte_backtest>"
+                "$<TARGET_FILE:hte_study>")
     set_tests_properties(Python.Research PROPERTIES
         ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}")
 endif()

@@ -1,4 +1,5 @@
 """Offline integration tests run by the research CMake preset."""
+import csv
 from pathlib import Path
 import subprocess
 import sys
@@ -135,6 +136,65 @@ class Research(unittest.TestCase):
         self.assertEqual((result["submitted"], result["rejected"]), (0, 1))
 
 
+class Study(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.args = ["X", "1", "Y", "1", "1970-01-01T00:00:40Z", "1970-01-01T00:01:20Z"]
+
+    def trial(self, name):
+        path = self.root / (name + ".hlog")
+        subprocess.run([fixture, path, name], check=True)
+        output = subprocess.check_output([study, path, *self.args, self.root / name], text=True)
+        rows = list(csv.DictReader(output.splitlines()))
+        self.assertEqual(len(rows), 24)
+        for row in rows:
+            self.assertEqual(row["observations"], "40")
+            self.assertEqual(row["warmup"], "40" if row["stage"] == "validation" else "80")
+        return rows[:16], rows[16:]
+
+    def test_freezes_every_choice_before_test(self):
+        validation, held_out = self.trial("base")
+        alternate, changed = self.trial("changed")
+        self.assertEqual(validation, alternate)
+        self.assertNotEqual(held_out, changed)
+        self.assertEqual([r["parameter"] for r in held_out],
+                         [r["parameter"] for r in changed])
+        self.assertEqual(len({r["strategy"] for r in held_out}), 7)
+        self.assertEqual([r["symbol"] for r in held_out if r["strategy"] == "pairs"], ["X", "Y"])
+        for row in held_out:
+            scores = {}
+            for v in validation:
+                if v["strategy"] == row["strategy"]:
+                    key = v["parameter"]
+                    scores[key] = scores.get(key, 0) + hte.Amount.parse(v["net_pnl"]).raw
+            self.assertEqual(len(scores), 2)
+            self.assertEqual(row["parameter"], max(scores, key=scores.get))
+        maker = next(r for r in held_out if r["strategy"] == "market_making")
+        self.assertEqual(maker["parameter"], "1")
+        self.assertEqual(maker["fills"], "1")
+        self.assertGreater(hte.Amount.parse(maker["fees"]).raw, 0)
+        self.assertGreater(int(maker["passive_bid_intents"]), 0)
+        self.assertGreater(int(maker["passive_ask_intents"]), 0)
+        for file in (self.root / "base").glob("validation-*.journal"):
+            self.assertEqual(file.read_bytes(), (self.root / "changed" / file.name).read_bytes())
+
+    def test_rejects_invalid_or_incomplete_studies(self):
+        path = self.root / "test.hlog"
+        subprocess.run([fixture, path, "base"], check=True)
+        for index, bad in ((2, "X"), (3, "0.1"), (4, self.args[5]), (5, "bad")):
+            args = self.args.copy()
+            args[index] = bad
+            result = subprocess.run([study, path, *args, self.root / "bad"], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+        path.write_bytes(path.read_bytes()[:-1])
+        result = subprocess.run([study, path, *self.args, self.root / "partial"], capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(result.stdout)
+
+
 class Splits(unittest.TestCase):
     def test_boundaries(self):
         frame = pl.DataFrame({"receive_ns": [0, 1, 2, 2, 3, 4, 4, 5]})
@@ -172,5 +232,5 @@ class Splits(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    fixture, backtester = sys.argv[1:]
+    fixture, backtester, study = sys.argv[1:]
     unittest.main(argv=sys.argv[:1], verbosity=2)

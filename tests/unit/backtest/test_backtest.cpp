@@ -329,6 +329,72 @@ TEST_F(Backtest, FractionalNotionalFeeRoundsUpOnce) {
     EXPECT_EQ(result->net_pnl, Amount::from_raw(-2));
 }
 
+TEST_F(Backtest, WarmupCannotSubmitOrAffectMetricsEvenIfCallbackReturnsAnOrder) {
+    cfg.measure_from = Timestamp{2s};
+    std::size_t calls = 0;
+    const auto result =
+        replay({quote(1s), quote(2s)}, [&](const View& v) -> std::optional<oms::OrderIntent> {
+            EXPECT_EQ(v.warming_up, calls++ == 0);
+            EXPECT_EQ(v.cash, a(1000));
+            EXPECT_EQ(v.position.quantity, q(0));
+            if (v.warming_up) {
+                return buy();
+            }
+            return std::nullopt;
+        });
+    ASSERT_TRUE(result);
+    EXPECT_EQ(calls, 2U);
+    EXPECT_EQ(result->observations, 1U);
+    EXPECT_EQ(result->submitted, 0U);
+    EXPECT_TRUE(result->net_pnl.is_zero());
+    EXPECT_EQ(replay({quote(1s)}, once(), "empty"), std::unexpected(Error::NoMarket));
+}
+
+TEST_F(Backtest, ReadOnlyPeerUsesCompleteContemporaneousBatchAndExpires) {
+    const InstrumentId peer{1};
+    auto spec = registry.find(id)->spec;
+    spec.symbol = "Y";
+    ASSERT_EQ(registry.add(spec), peer);
+    cfg.feed = Feed::Book;
+    cfg.reference = peer;
+    auto h = [](InstrumentId instrument, Duration time) {
+        return EventHeader{instrument, Timestamp{time}, Timestamp{time}, 0};
+    };
+    std::vector<MarketEvent> events;
+    for (const auto instrument : {id, peer}) {
+        const auto first = h(instrument, 1s);
+        events.emplace_back(BookResetEvent{first});
+        events.emplace_back(
+            BookLevelUpdate{first, p(99), q(2), Side::Buy, BookUpdateKind::Snapshot});
+        events.emplace_back(
+            BookLevelUpdate{first, p(101), q(2), Side::Sell, BookUpdateKind::Snapshot});
+        events.emplace_back(BookSnapshotEndEvent{first});
+    }
+    const auto delta = [&](InstrumentId instrument, Duration time, int bid) {
+        events.emplace_back(
+            BookLevelUpdate{h(instrument, time), p(bid), q(2), Side::Buy, BookUpdateKind::Delta});
+    };
+    delta(peer, 1s, 100);
+    delta(id, 1500ms, 99);
+    delta(id, 3s, 99);
+    delta(peer, 4s, 100);
+    delta(id, 4s, 99);
+    events.emplace_back(BookResetEvent{h(peer, 5s)});
+    delta(id, 5s, 99);
+    std::vector<Price> bids;
+    const auto result =
+        replay(std::move(events), [&](const View& v) -> std::optional<oms::OrderIntent> {
+            bids.push_back(v.reference ? v.reference->bid_price : Price{});
+            return std::nullopt;
+        });
+    ASSERT_TRUE(result);
+    EXPECT_EQ(bids, (std::vector<Price>{p(100), p(100), p(0), p(100), p(0)}));
+    cfg.reference = id;
+    EXPECT_EQ(replay({}, once(), "same"), std::unexpected(Error::InvalidConfig));
+    cfg.reference = InstrumentId{99};
+    EXPECT_EQ(replay({}, once(), "unknown"), std::unexpected(Error::InvalidConfig));
+}
+
 TEST_F(Backtest, ScheduledLimitsWaitForLaterReceiveTimeAndPassThroughRisk) {
     const auto path = dir / "input";
     auto writer = EventLogWriter::create(path, {kEventLogVersion, Timestamp{}, "test"});

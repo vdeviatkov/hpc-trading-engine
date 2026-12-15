@@ -53,6 +53,15 @@ Use fresh strategy state on each run. A read failure, truncated log, clock
 regression, journal error or accounting failure invalidates the result.
 A failed run may leave an audit journal. Use a new path for the next run.
 
+The [Phase 11 study](strategy_research.md) uses the same execution
+model. A custom `Config::measure_from` lets earlier observations prime
+the strategy with `View::warming_up` set. The backtester discards warm-up
+intents and excludes these observations from report metrics. Set
+`Config::reference` to supply a read-only second continuous L2 book with
+the same quote currency. `View::reference` is empty if unavailable, stale
+or crossed. `View::discontinuity` signals that rolling history may need
+to be cleared. Defaults preserve the single-instrument CLI behavior.
+
 ## Execution assumptions
 
 - Market events arrive in recorded receive order. Frame and event receive

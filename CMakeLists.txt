@@ -64,7 +64,8 @@ add_library(hte_core
     src/oms/portfolio.cpp
     src/oms/admission.cpp
     src/oms/simulated_gateway.cpp
-    src/orderbook/l2_book.cpp)
+    src/orderbook/l2_book.cpp
+    src/strategy/policy.cpp)
 add_library(hte::core ALIAS hte_core)
 
 target_include_directories(hte_core

@@ -1,7 +1,75 @@
 // Generate a tiny input through the production codec. No venue access.
 #include "hte/data/event_log.hpp"
 
+namespace {
+using namespace hte;
+using namespace std::chrono_literals;
+
+// Two continuous books. Only the suffix from t=80s changes between runs.
+bool books(const std::filesystem::path& path, bool change_test) {
+    auto writer = EventLogWriter::create(path, {kEventLogVersion, Timestamp{}, "study"});
+    if (!writer) {
+        return false;
+    }
+    constexpr auto lot = *Quantity::from_units(1);
+    constexpr auto tick = Price::from_raw(10'000'000);
+    const std::array ids{InstrumentId{0}, InstrumentId{1}};
+    std::array<Price, 2> previous{};
+    for (const auto id : ids) {
+        const std::string name = id.value() == 0 ? "X" : "Y";
+        if (!writer->write_instrument({}, {id,
+                                           {name,
+                                            Venue::Simulated,
+                                            AssetClass::CryptoSpot,
+                                            name,
+                                            "USD",
+                                            tick,
+                                            lot,
+                                            lot,
+                                            {},
+                                            SessionType::Continuous}})) {
+            return false;
+        }
+    }
+    for (int i = 0; i < 120; ++i) {
+        const Timestamp t{std::chrono::seconds{i}};
+        for (const auto id : ids) {
+            auto& prev = previous[id.value()];
+            const EventHeader h{id, t, t, 0};
+            const auto write = [&](const MarketEvent& event) {
+                return writer->write_event(t, event);
+            };
+            if (i == 0) {
+                if (!write(BookResetEvent{h})) {
+                    return false;
+                }
+            } else if (!write(BookLevelUpdate{h, prev, {}, Side::Buy, BookUpdateKind::Delta}) ||
+                       !write(BookLevelUpdate{
+                           h, prev + tick, {}, Side::Sell, BookUpdateKind::Delta})) {
+                return false;
+            }
+            const int trend = id.value() == 0 ? i % 7 : i % 3;
+            const auto bid = *Price::from_units(100) +
+                             *tick.checked_mul(trend + (change_test && i >= 80 ? 100 : 0));
+            const auto kind = i == 0 ? BookUpdateKind::Snapshot : BookUpdateKind::Delta;
+            const auto depth = *Quantity::from_units(i % 2 == 0 ? 10 : 3);
+            if (!write(BookLevelUpdate{h, bid, depth, Side::Buy, kind}) ||
+                !write(
+                    BookLevelUpdate{h, bid + tick, *Quantity::from_units(5), Side::Sell, kind}) ||
+                (i == 0 && !write(BookSnapshotEndEvent{h}))) {
+                return false;
+            }
+            prev = bid;
+        }
+    }
+    return writer->close();
+}
+}  // namespace
+
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view{argv[2]} != "early-bar") {
+        return books(argv[1], std::string_view{argv[2]} == "changed") ? 0 : 1;
+    }
     using namespace hte;
     using namespace std::chrono_literals;
     if (argc != 2 && argc != 3) {
