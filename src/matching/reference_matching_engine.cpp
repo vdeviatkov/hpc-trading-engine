@@ -47,6 +47,8 @@ std::string_view to_string(RejectReason reason) noexcept {
             return "invalid time in force";
         case RejectReason::UnknownOrder:
             return "unknown order";
+        case RejectReason::VenueRejected:
+            return "venue rejected";
         case RejectReason::CapacityExceeded:
             return "engine capacity exceeded";
     }
@@ -57,6 +59,8 @@ std::string_view to_string(CancelReason reason) noexcept {
     switch (reason) {
         case CancelReason::Requested:
             return "requested";
+        case CancelReason::VenueCanceled:
+            return "venue canceled";
         case CancelReason::Expired:
             return "expired";
     }

@@ -42,7 +42,7 @@ The order below favours **depth in the trading core** over breadth:
 | 9  | Alpaca market data (US equities)              | ✅     |
 | 10 | Python bindings and research tooling          | ✅     |
 | 11 | Strategy research                             | ✅     |
-| 12 | Paper trading                                 | ⬜     |
+| 12 | Paper trading                                 | ✅     |
 | 13 | Optional live trading                         | ⬜     |
 
 **Portfolio checkpoints** (points where the project is worth presenting):
@@ -513,12 +513,30 @@ with 323 under each sanitizer and 326 in each compiler's research build.
   quality and spread capture are unmeasured.
 - One UTC day of continuous crypto L2. Optional ML signals are deferred.
 
-## Phase 12: Paper trading ⬜
+## Phase 12: Paper trading ✅
 
-- Alpaca paper execution; a local Coinbase paper simulator on live data
-- Reconciliation, monitoring, daily loss limit and emergency stop
-- Paper mode must be structurally unable to reach live endpoints
-- Disconnect and failure-injection tests
+- ✅ Local Coinbase simulator using public L2, the imbalance rule and the
+  Phase 8 cost model. No Coinbase order route or credentials.
+- ✅ One-share Alpaca paper buy through the OMS with a fixed paper host,
+  separate credentials, targeted cancellation and read-only reconciliation.
+- ✅ Daily loss controls, status reporting, emergency stops, disconnect
+  and failure injection. [Commands and recovery](paper_trading.md).
+
+**Offline acceptance.** The 42 new tests exercise both paper paths
+including account and journal failures, stale markets, ambiguous submission,
+cancel races, duplicates and mismatched snapshots. On macOS ARM64 debug
+and release each passed 367 tests, each sanitizer passed 365 and the
+research builds passed 368 on Apple Clang, GCC 16 and LLVM 21.
+
+**Known limitations**
+
+- The new network commands have not been exercised against the services.
+  Offline checks do not validate broker integration or authorize live trading.
+- Alpaca uses a dedicated flat account and one regular-session limit
+  purchase. Unsupported fills, unresolved orders and account mismatches
+  require manual review. No ongoing position management or restart recovery.
+- Coinbase uses a fresh simulated account, immediate reports and one
+  product per run. The Phase 4 soak remains deferred.
 
 ## Phase 13: Optional live trading ⬜
 

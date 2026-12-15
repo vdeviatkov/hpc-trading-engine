@@ -12,11 +12,10 @@ The project has three goals:
 3. Optional automated trading with strict risk controls. Live trading is off
    by default.
 
-> **Phase 11 complete.** The [offline strategy study](docs/strategy_research.md)
-> evaluates seven rules after simulated costs. All seven recorded losses
-> on the roughly 14-second holdout. The sample verifies the workflow only.
-> The Coinbase soak and authenticated Alpaca verification remain outstanding.
-> No orders reach a broker or exchange. See the [roadmap](docs/roadmap.md).
+> **Phase 12 implemented and tested offline.** [Paper trading](docs/paper_trading.md)
+> supports a local Coinbase simulator and an explicitly activated, single-order
+> Alpaca paper client. Live execution is unavailable. The Coinbase soak and
+> authenticated Alpaca verification remain outstanding. See the [roadmap](docs/roadmap.md).
 >
 > No strategy in this repository is claimed to be profitable. This is not
 > financial advice.
@@ -36,6 +35,7 @@ The project has three goals:
 | Recorder | `hte_market_recorder`: raw and normalized events to a versioned binary log with per-record CRC-32C, self-contained rotated files, disk budget, health log. `hte_log_inspect --verify-replay` proves byte-identical re-normalization. See [docs/operations/market_recorder.md](docs/operations/market_recorder.md) |
 | Nasdaq ITCH 5.0 | Zero-copy decoder for all 23 message types and an L3 order book for every stock. On a full real day (2019-01-30, 368 M messages): **151.8 M msg/s decode, 20.1 M msg/s decode + book**, zero inconsistencies, book drains to 0 at end of day. See [docs/adapters/nasdaq_itch.md](docs/adapters/nasdaq_itch.md) |
 | Event loop and replay | Timer-driven `ReplayLoop` on a simulated clock and `LiveLoop` fed by a wait-free SPSC queue. `hte_replay` proves deterministic replay with an output fingerprint. See [docs/benchmarks/phase6.md](docs/benchmarks/phase6.md) |
+| Paper trading | `hte_coinbase_paper` simulates against public L2. `hte_alpaca_paper` can attempt one paper purchase and reconcile it. [Controls and recovery](docs/paper_trading.md) |
 | Strategy research | [hte_study](docs/strategy_research.md) compares two settings per family on validation data, freezes selections and reports held-out results with OMS journals |
 | Python research | Optional [nanobind module](docs/research.md) with exact financial types, batch replay, Parquet export, chronological splits and walk-forward validation |
 | Backtesting | `hte_backtest` replays one instrument with explicit queue, fee, slippage and latency assumptions. [Run and compare](docs/backtesting.md) |
@@ -200,9 +200,9 @@ included. These are in-process engine numbers only (no networking).
 
 ```
 include/hte/      public headers (core/, market/, events/, orderbook/, matching/,
-                  data/, adapters/, net/, itch/, oms/, backtest/, strategy/)
+                  data/, adapters/, net/, itch/, oms/, backtest/, strategy/, paper/)
 apps/             hte_alpaca_data, hte_market_recorder, hte_log_inspect, hte_itch_replay,
-                  hte_replay, hte_backtest, hte_study
+                  hte_replay, hte_backtest, hte_study, hte_coinbase_paper, hte_alpaca_paper
 src/              implementation
 python/           offline bindings, research utilities and pinned dependencies
 tests/python/     synthetic recording generator and Python integration tests
@@ -228,7 +228,7 @@ Directories for later phases are added when their implementation starts.
   plus runtime activation.
 - Credentials never go in source control or logs. Use separate paper and
   live keys, and never grant withdrawal permission.
-- Every simulated submit and replacement passes pre-trade risk checks.
+- Every simulated or paper submit and replacement passes pre-trade risk checks.
 
 ## Contributing
 

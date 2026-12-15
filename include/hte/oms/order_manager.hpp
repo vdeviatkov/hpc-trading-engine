@@ -11,6 +11,10 @@
 #include "hte/oms/portfolio.hpp"
 #include "hte/oms/simulated_gateway.hpp"
 
+namespace hte::paper {
+class AlpacaGateway;
+}
+
 namespace hte::oms {
 
 struct AdmissionLimits {
@@ -77,7 +81,7 @@ struct ManagedOrder {
 };
 
 /// Single engine thread, one UTC trading day, initially flat. Clock and
-/// immutable registry must outlive the manager. Owns its private gateway,
+/// immutable registry must outlive the manager. Normally owns its simulator,
 /// portfolio and journal. A fault is sticky for the entire session.
 class OrderManager final {
 public:
@@ -87,7 +91,7 @@ public:
     [[nodiscard]] std::optional<OrderError> fault() const noexcept { return fault_; }
     [[nodiscard]] const ManagedOrder* find(ClientOrderId id) const noexcept;
     [[nodiscard]] const Portfolio& portfolio() const noexcept { return portfolio_; }
-    [[nodiscard]] SimulatedGateway& simulator() noexcept { return gateway_; }
+    [[nodiscard]] SimulatedGateway& simulator() noexcept { return simulator_; }
 
     /// Publish a trusted snapshot with current trading status, or invalidate
     /// it on a gap, halt, disconnect or session close.
@@ -111,6 +115,11 @@ public:
     [[nodiscard]] std::expected<void, OrderError> reconcile(ClientOrderId id);
 
 private:
+    // Only the single-order paper session can bind an external gateway.
+    friend class hte::paper::AlpacaGateway;
+    OrderManager(const InstrumentRegistry& registry, const Clock& clock, AdmissionLimits limits,
+                 const std::map<std::string, Amount>& initial_cash,
+                 const std::filesystem::path& journal, ExecutionGateway* paper);
     [[nodiscard]] std::expected<void, OrderError> check(Timestamp now, const OrderIntent& intent,
                                                         ClientOrderId replacing = {});
     [[nodiscard]] std::expected<void, OrderError> check_exposure(const OrderIntent& intent,
@@ -127,7 +136,8 @@ private:
     const AdmissionLimits limits_;
     const Timestamp start_;
     Portfolio portfolio_;
-    SimulatedGateway gateway_;
+    SimulatedGateway simulator_;
+    ExecutionGateway& gateway_;
     std::optional<EventLogWriter> journal_;
     std::optional<OrderError> fault_;
     std::map<ClientOrderId, ManagedOrder> orders_;

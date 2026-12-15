@@ -241,6 +241,8 @@ struct FeedHandler::Impl {
                             receive_time, sequence);
             }
             last_sequence = sequence;
+        } else if (channel == "l2_data") {
+            ++stats.unsequenced_l2;
         }
 
         try {
@@ -249,7 +251,8 @@ struct FeedHandler::Impl {
                 return FeedStatus::Ok;
             }
             if (channel == "l2_data") {
-                handle_level2(doc, get_time(doc, "timestamp"), receive_time, sequence);
+                stats.last_l2_message_time = get_time(doc, "timestamp");
+                handle_level2(doc, stats.last_l2_message_time, receive_time, sequence);
                 return FeedStatus::Ok;
             }
             if (channel == "market_trades") {

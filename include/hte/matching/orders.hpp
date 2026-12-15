@@ -57,11 +57,13 @@ enum class RejectReason : std::uint8_t {
     InvalidTimeInForce,  ///< E.g. a good-till-cancel market order.
     UnknownOrder,        ///< Cancel/replace for an order that is not resting.
     CapacityExceeded,    ///< Preallocated engine capacity (orders/levels) exhausted.
+    VenueRejected,       ///< Venue reported rejection without a matching-engine reason.
 };
 
 enum class CancelReason : std::uint8_t {
-    Requested,  ///< Explicit cancel request.
-    Expired,    ///< IOC/FOK/market remainder that could not execute.
+    Requested,      ///< Explicit cancel request.
+    Expired,        ///< IOC/FOK/market remainder that could not execute.
+    VenueCanceled,  ///< Venue confirmed cancellation without attributing its cause.
 };
 
 [[nodiscard]] std::string_view to_string(OrderType type) noexcept;

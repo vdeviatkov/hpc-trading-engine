@@ -20,6 +20,7 @@ add_executable(hte_unit_tests
     unit/events/test_event_loop.cpp
     unit/backtest/test_backtest.cpp
     unit/strategy/test_policy.cpp
+    unit/paper/test_paper.cpp
     unit/oms/test_portfolio.cpp
     unit/oms/test_order_manager.cpp
     unit/oms/test_risk.cpp
@@ -30,7 +31,7 @@ add_executable(hte_unit_tests
     unit/matching/test_pooled_matching_engine.cpp)
 
 target_compile_definitions(hte_unit_tests PRIVATE HTE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-target_link_libraries(hte_unit_tests PRIVATE hte::alpaca hte::coinbase hte::itch GTest::gtest_main)
+target_link_libraries(hte_unit_tests PRIVATE hte::paper hte::alpaca hte::coinbase hte::itch GTest::gtest_main)
 hte_configure_target(hte_unit_tests)
 gtest_discover_tests(hte_unit_tests DISCOVERY_MODE PRE_TEST)
 

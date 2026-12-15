@@ -8,20 +8,9 @@
 
 #include "hte/orderbook/l2_book.hpp"
 
-namespace hte::backtest {
-namespace {
-using Result = std::expected<void, Error>;
-using namespace std::chrono_literals;
+#include "execution.hpp"
 
-// Only these immutable execution terms cross the latency boundary.
-struct Outcome {
-    OrderId id;
-    Price price;
-    Quantity quantity;
-    Amount gross;
-    Amount fee;
-};
-
+namespace hte::backtest::detail {
 // No future tape prints are attributed to a resting order. At most the
 // visible touch, less prior consumption and competing volume, can execute.
 std::expected<Outcome, Error> decide(OrderId id, const oms::OrderIntent& intent,
@@ -72,6 +61,15 @@ std::expected<Outcome, Error> decide(OrderId id, const oms::OrderIntent& intent,
     return result;
 }
 
+}  // namespace hte::backtest::detail
+
+namespace hte::backtest {
+namespace {
+using Result = std::expected<void, Error>;
+using namespace std::chrono_literals;
+
+using detail::decide;
+using detail::Outcome;
 // Event-time statistics. All financial values remain fixed point. Only
 // dimensionless returns and their moments use floating point.
 class Performance {

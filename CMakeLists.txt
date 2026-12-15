@@ -81,11 +81,16 @@ hte_configure_target(hte_core)
 # Venue adapters (protocol parsing and normalization; no networking)
 # ---------------------------------------------------------------------------
 add_library(hte_alpaca src/adapters/alpaca/market_data.cpp)
+add_library(hte_paper src/paper/alpaca.cpp)
+add_library(hte::paper ALIAS hte_paper)
+target_link_libraries(hte_paper PUBLIC hte_core PRIVATE simdjson::simdjson)
+hte_configure_target(hte_paper)
 add_library(hte::alpaca ALIAS hte_alpaca)
 target_link_libraries(hte_alpaca PUBLIC hte::core PRIVATE simdjson::simdjson)
 hte_configure_target(hte_alpaca)
 
 add_library(hte_coinbase
+    src/paper/coinbase.cpp
     src/adapters/coinbase/coinbase_feed_handler.cpp
     src/adapters/coinbase/coinbase_log_source.cpp
     src/adapters/coinbase/coinbase_products.cpp
@@ -107,6 +112,7 @@ hte_configure_target(hte_itch)
 # ---------------------------------------------------------------------------
 if(HTE_BUILD_NETWORK)
     add_library(hte_net
+        src/net/alpaca_paper.cpp
         src/net/https_client.cpp
         src/net/websocket_client.cpp)
     add_library(hte::net ALIAS hte_net)

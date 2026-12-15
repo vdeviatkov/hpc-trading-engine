@@ -50,6 +50,7 @@ enum class OrderState : std::uint8_t {
 enum class Liquidity : std::uint8_t {
     Maker,
     Taker,
+    Unknown,  ///< Not attributed by the paper order snapshot.
 };
 
 // -- Execution reports (venue -> OMS) ------------------------------------------------

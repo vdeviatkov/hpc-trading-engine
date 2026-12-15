@@ -1,0 +1,18 @@
+{
+  "id": "ac2e7b75-77af-4550-8787-58bd0d47fa38",
+  "client_order_id": "hte-1795789801000000000-1",
+  "asset_class": "us_equity",
+  "symbol": "XYZ",
+  "status": "new",
+  "type": "limit",
+  "side": "buy",
+  "time_in_force": "gtc",
+  "extended_hours": false,
+  "qty": "1",
+  "limit_price": "100.02",
+  "filled_qty": "0",
+  "filled_avg_price": null,
+  "filled_at": null,
+  "submitted_at": "2026-11-27T14:30:01Z",
+  "updated_at": "2026-11-27T14:30:01Z"
+}

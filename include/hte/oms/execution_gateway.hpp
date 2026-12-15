@@ -18,10 +18,9 @@ class GatewayKey {
     GatewayKey(const GatewayKey&) = delete;
 };
 
-/// Connection to a venue (simulated, paper or live). Requests are
-/// asynchronous: returning from submit() means only that the request was
-/// handed to the transport, not that the venue accepted it. Outcomes arrive
-/// later as ExecutionReports through the report sink.
+/// Connection to a simulated or paper venue. Outcomes arrive through
+/// the report sink, possibly before dispatch returns. A return alone
+/// never proves acceptance.
 class ExecutionGateway {
 public:
     using ReportSink = std::function<void(const ExecutionReport&)>;
@@ -38,6 +37,7 @@ private:
     /// Set once by the OrderManager that owns the connection.
     void set_report_sink(ReportSink sink) { sink_ = std::move(sink); }
 
+    [[nodiscard]] virtual std::uint64_t last_execution() const noexcept = 0;
     virtual void submit(GatewayKey key, ClientOrderId id, const OrderIntent& intent) = 0;
     virtual void cancel(GatewayKey key, ClientOrderId id) = 0;
     /// New limit price and new remaining (leaves) quantity.

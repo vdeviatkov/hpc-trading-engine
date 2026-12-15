@@ -1,0 +1,25 @@
+{
+  "channel": "l2_data",
+  "sequence_num": 0,
+  "timestamp": "2026-11-27T14:30:01Z",
+  "events": [
+    {
+      "type": "snapshot",
+      "product_id": "BTC-USD",
+      "updates": [
+        {
+          "side": "bid",
+          "price_level": "100",
+          "new_quantity": "10",
+          "event_time": "2026-11-27T14:30:01Z"
+        },
+        {
+          "side": "offer",
+          "price_level": "100.02",
+          "new_quantity": "2",
+          "event_time": "2026-11-27T14:30:01Z"
+        }
+      ]
+    }
+  ]
+}

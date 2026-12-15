@@ -267,8 +267,10 @@ Adapters are split so that protocol logic is testable offline:
 ### OMS, risk and portfolio (`include/hte/oms/`, Phase 7)
 
 `oms::OrderManager` runs on the engine thread. It owns the portfolio, order
-history, journal and a single `SimulatedGateway`. The immutable registry and
-clock must outlive it. No paper or live order transport exists.
+history, journal and default `SimulatedGateway`. Only the Phase 12 paper
+session can bind its private Alpaca gateway instead. The immutable registry,
+clock and any external gateway must outlive the manager. The public
+constructor always selects simulation. No live order transport exists.
 
 **Admission.** Start with explicit `AdmissionLimits`, a fresh journal path,
 a flat account and opening cash by currency. The checks live in
@@ -422,6 +424,32 @@ limitations, report definitions and reproducibility checks.
   The simulator provides no passive executions. See the
   [study protocol and results](strategy_research.md).
 
+### Paper trading (`include/hte/paper/`, Phase 12)
+
+Each command owns a single session on its callback thread. All orders
+cross the Phase 7 admission and journal boundary. Loss or emergency stops
+are sticky. See [operation and recovery](paper_trading.md).
+
+- `hte_coinbase_paper` uses public product metadata and L2 frames.
+  `paper::Coinbase` applies the full frame before marking inventory at
+  bid, running the Phase 11 imbalance policy and checking the returned
+  intent. The Phase 8 touch model determines local simulated fills. Each
+  order settles or expires before another observation. A report gap
+  triggers ordered replay. Disconnect, stale book or data loss ends the
+  session. The binary has no order transport to Coinbase.
+- `hte_alpaca_paper` checks a flat USD paper account, then uses the
+  Phase 9 calendar and authenticated IEX stream to obtain one eligible
+  quote. A one-share GTC buy is the only intent. The full cost must fit
+  the remaining daily budget. The gateway rechecks freshness and the stop
+  signal after TLS setup. Only its private transport may submit or cancel,
+  on the fixed paper host. Redirects are never followed.
+- The OMS kill latch follows the one submission. Confirmed working orders
+  get at most one cancel. Read-only lookups correlate the client ID,
+  broker UUID and terms before translating terminal state into local
+  execution reports. Only exact single-share fills can be accounted for.
+  The final cash, positions and open orders must reconcile. Missing or
+  incompatible results require review. There is no automatic resubmission.
+
 ## Threading model (Phase 6)
 
 **Decision: run-to-completion core.** One pinned thread owns all engine
@@ -450,7 +478,7 @@ across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
   a CCD vs 441 ns across.
 - **Current state.** The recorder still runs I/O, normalization and writing
   on one `io_context` thread, which is sufficient at about 50 msg/s.
-  `LiveLoop` will be wired in for paper trading. Phase 1–5 components remain
+  Paper commands also run synchronously on one thread. Phase 1–5 components remain
   single-owner. `RealtimeClock` is thread-safe, and `InstrumentRegistry` is
   safe for concurrent reads once populated.
 
@@ -461,12 +489,15 @@ across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
 - `_hte` and `hte.py` are built under `build/research/python` by the
   `research` preset with `HTE_BUILD_PYTHON=ON` and networking disabled.
 - `hte_alpaca` (`hte::alpaca`) parses equity sessions and IEX data.
-- `hte_coinbase` (`hte::coinbase`): Coinbase protocol and normalization
-  (simdjson).
+- `hte_paper` (`hte::paper`) implements the offline-testable Alpaca gateway.
+- `hte_coinbase` (`hte::coinbase`) includes the protocol, normalization
+  and local paper session.
 - `hte_net` (`hte::net`): TLS WebSocket and HTTPS clients (Boost.Beast and
   OpenSSL; only when `HTE_BUILD_NETWORK=ON`).
 - `hte_itch` (`hte::itch`): ITCH L3 order book (the decoder is header-only).
-- `apps/`: `hte_market_recorder` (needs `hte_net`), `hte_log_inspect`,
+- `hte_market_recorder`, `hte_alpaca_data`, `hte_coinbase_paper` and
+  `hte_alpaca_paper` require `hte_net`.
+- Offline apps include `hte_log_inspect`,
   `hte_itch_replay` (single-threaded or `--pipeline`), `hte_replay`, `hte_backtest`, `hte_study`.
 - `benchmarks/`: `hte_benchmarks` (Google Benchmark) and `hte_spsc_bench`
   (pinned-thread queue throughput and latency).

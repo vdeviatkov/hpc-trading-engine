@@ -1,0 +1,9 @@
+[
+  {
+    "asset_class": "us_equity",
+    "symbol": "XYZ",
+    "side": "long",
+    "qty": "1",
+    "cost_basis": "100.01"
+  }
+]

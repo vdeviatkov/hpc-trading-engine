@@ -66,7 +66,7 @@ private:
     void request_status(GatewayKey, ClientOrderId id, std::uint64_t after,
                         std::uint64_t query_id) override;
     // Independent simulator heartbeat detects even a lost final report.
-    [[nodiscard]] std::uint64_t last_execution() const noexcept { return history_.size(); }
+    [[nodiscard]] std::uint64_t last_execution() const noexcept override { return history_.size(); }
     void publish(ReportBody body, Delivery delivery);
     const Clock& clock_;
     const InstrumentRegistry& registry_;

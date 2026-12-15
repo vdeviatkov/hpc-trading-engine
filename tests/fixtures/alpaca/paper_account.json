@@ -1,0 +1,12 @@
+{
+  "id": "271161af-8466-41d5-afd9-9aee2ce7b728",
+  "status": "ACTIVE",
+  "cash": "10000",
+  "equity": "10000",
+  "last_equity": "10000",
+  "buying_power": "10000",
+  "account_blocked": false,
+  "trading_blocked": false,
+  "trade_suspended_by_user": false,
+  "currency": "USD"
+}

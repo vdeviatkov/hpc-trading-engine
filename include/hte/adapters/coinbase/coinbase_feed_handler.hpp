@@ -26,6 +26,8 @@ enum class FeedStatus : std::uint8_t {
 struct FeedHandlerStats {
     std::uint64_t messages = 0;
     std::uint64_t heartbeats = 0;
+    Timestamp last_l2_message_time{};
+    std::uint64_t unsequenced_l2{};
     std::uint64_t l2_snapshots = 0;
     std::uint64_t l2_updates = 0;  ///< Individual level updates (snapshot + delta).
     std::uint64_t trades = 0;

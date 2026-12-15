@@ -73,11 +73,18 @@ OrderManager::OrderManager(const InstrumentRegistry& registry, const Clock& cloc
                            AdmissionLimits limits,
                            const std::map<std::string, Amount>& initial_cash,
                            const std::filesystem::path& journal)
+    : OrderManager(registry, clock, limits, initial_cash, journal, nullptr) {}
+
+OrderManager::OrderManager(const InstrumentRegistry& registry, const Clock& clock,
+                           AdmissionLimits limits,
+                           const std::map<std::string, Amount>& initial_cash,
+                           const std::filesystem::path& journal, ExecutionGateway* paper)
     : clock_{clock},
       limits_{limits},
       start_{clock.now()},
       portfolio_{registry},
-      gateway_{clock, registry, limits.max_fee_per_lot},
+      simulator_{clock, registry, limits.max_fee_per_lot},
+      gateway_{paper ? *paper : simulator_},
       quotes_(registry.size()) {
     if (!valid_limits(limits)) {
         fault_ = OrderError::InvalidLimits;
@@ -189,6 +196,8 @@ std::expected<ClientOrderId, OrderError> OrderManager::submit(const OrderIntent&
 }
 
 Result OrderManager::replace(ClientOrderId id, Price price, Quantity leaves) {
+    if (&gateway_ != &simulator_)
+        return std::unexpected(OrderError::UnsupportedOrder);
     const auto it = orders_.find(id);
     if (it == orders_.end()) {
         return std::unexpected(OrderError::UnknownOrder);
