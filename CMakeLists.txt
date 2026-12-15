@@ -9,6 +9,7 @@ project(
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
+option(HTE_BUILD_PYTHON "Build the offline Python research package" OFF)
 option(HTE_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(HTE_BUILD_BENCHMARKS "Build microbenchmarks" ${PROJECT_IS_TOP_LEVEL})
 option(HTE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -42,6 +43,7 @@ include(Dependencies)
 add_library(hte_core
     src/backtest/backtest.cpp
     src/backtest/report.cpp
+    src/backtest/recording.cpp
     src/core/clock.cpp
     src/core/decimal.cpp
     src/core/thread.cpp
@@ -123,4 +125,9 @@ endif()
 
 if(HTE_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
+endif()
+
+if(HTE_BUILD_PYTHON)
+    set_target_properties(hte_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_subdirectory(python)
 endif()

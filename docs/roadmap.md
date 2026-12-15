@@ -40,7 +40,7 @@ The order below favours **depth in the trading core** over breadth:
 | 7  | OMS, portfolio and risk                       | ✅     |
 | 8  | Simulated exchange and backtesting            | ✅     |
 | 9  | Alpaca market data (US equities)              | ✅     |
-| 10 | Python bindings and research tooling          | ⬜     |
+| 10 | Python bindings and research tooling          | ✅     |
 | 11 | Strategy research                             | ⬜     |
 | 12 | Paper trading                                 | ⬜     |
 | 13 | Optional live trading                         | ⬜     |
@@ -458,13 +458,36 @@ passed all 314 tests with networking disabled.
 - No corporate actions, price adjustments, symbol mapping, extended
   hours, quote-condition filtering or late bar corrections.
 
-## Phase 10: Python bindings and research tooling ⬜
+## Phase 10: Python bindings and research tooling ✅
 
-- nanobind module exposing the core and the backtester, with batch APIs to
-  keep boundary overhead low
-- Conversion from event logs to Parquet; Polars and DuckDB research tooling
-- Chronological train, validation and test splits; walk-forward validation
-  utilities
+- ✅ Optional nanobind extension for exact core types, batched normalized
+  events and offline C++ backtests with optional scheduled limit intents.
+- ✅ Bounded-batch Parquet export, lazy Polars scans and DuckDB summaries.
+- ✅ Chronological splits and rolling or expanding walk-forward folds with
+  optional gaps. Equal receive times stay together.
+- ✅ [Setup, examples and file format](research.md). The `research`
+  preset disables venue connectivity.
+
+**Acceptance met.** The Phase 4 sample exported 92,292 events in order.
+Polars and DuckDB agreed on the count. The recorded interval supplied
+four complete folds with 15 seconds of training, five of validation and
+five of testing. The Python and CLI BTC-USD runs matched the Phase 8
+report and byte-identical journal with 762 observations and nine fills.
+
+On macOS ARM64 the research suite passed all 317 CTest entries with
+Apple Clang, GCC 16 and LLVM 21, including nine Python checks registered
+as one integration suite. Debug and release each passed 316 tests.
+ASan/UBSan and TSan each passed 314 tests on the native path.
+
+**Known limitations**
+
+- One immutable recording per conversion. Parquet contains normalized
+  events and reference fields. Raw messages and annotations remain in
+  the log. The converter allocates Python dictionaries per batch.
+- Splits operate on in-memory frames. No automatic detection of feature
+  leakage, mislabeled availability times or missing upstream messages.
+- The backtester retains the single-instrument, single-day CLI limits
+  and cost model. The sample verifies reproducibility only.
 
 ## Phase 11: Strategy research ⬜
 

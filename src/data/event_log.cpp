@@ -264,7 +264,7 @@ LogReadStatus EventLogReader::next(LogRecord& record) {
     }
     std::array<std::byte, 16> frame{};
     const std::size_t got = std::fread(frame.data(), 1, frame.size(), file_.get());
-    if (got == 0) {
+    if (got == 0 && std::ferror(file_.get()) == 0) {
         done_ = true;
         return LogReadStatus::End;
     }

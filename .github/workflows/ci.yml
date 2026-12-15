@@ -70,6 +70,26 @@ jobs:
         if: matrix.preset == 'release'
         run: ./build/release/benchmarks/hte_benchmarks --benchmark_min_time=0.01s
 
+  research:
+    name: ubuntu-24.04 / Python research
+    runs-on: ubuntu-24.04
+    env:
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install research dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          python -m pip install -r python/requirements.txt
+      - name: Build and test offline bindings
+        run: |
+          cmake --preset research -DPython_EXECUTABLE="$(command -v python)"
+          cmake --build --preset research
+          ctest --preset research
+
   conan:
     name: ubuntu-24.04 / gcc-14 / conan-release
     runs-on: ubuntu-24.04
@@ -104,5 +124,5 @@ jobs:
           sudo apt-get install -y clang-format-21
       - name: Check formatting
         run: |
-          find include src tests benchmarks -name '*.cpp' -o -name '*.hpp' \
+          find include src tests benchmarks apps python -name '*.cpp' -o -name '*.hpp' \
             | xargs clang-format-21 --dry-run --Werror

@@ -12,12 +12,12 @@ The project has three goals:
 3. Optional automated trading with strict risk controls. Live trading is off
    by default.
 
-> **Phase 9 complete.** The [Alpaca adapter](docs/adapters/alpaca.md)
-> collects IEX quotes and minute bars. Offline tests replay both through
-> the [backtester](docs/backtesting.md) with session and halt checks.
-> Authenticated Alpaca collection remains unverified. The Coinbase
-> recorder still needs its 72-hour soak run. No orders reach a broker
-> or exchange. See [docs/roadmap.md](docs/roadmap.md).
+> **Phase 10 complete.** The [offline Python workflow](docs/research.md)
+> exports event logs to Parquet, queries them with Polars and DuckDB,
+> and runs the C++ backtester. Python reproduced the Phase 8 report and
+> execution journal on the same Coinbase recording. The 72-hour Coinbase
+> soak and authenticated Alpaca verification remain outstanding.
+> No orders reach a broker or exchange. See the [roadmap](docs/roadmap.md).
 >
 > No strategy in this repository is claimed to be profitable. This is not
 > financial advice.
@@ -37,6 +37,7 @@ The project has three goals:
 | Recorder | `hte_market_recorder`: raw and normalized events to a versioned binary log with per-record CRC-32C, self-contained rotated files, disk budget, health log. `hte_log_inspect --verify-replay` proves byte-identical re-normalization. See [docs/operations/market_recorder.md](docs/operations/market_recorder.md) |
 | Nasdaq ITCH 5.0 | Zero-copy decoder for all 23 message types and an L3 order book for every stock. On a full real day (2019-01-30, 368 M messages): **151.8 M msg/s decode, 20.1 M msg/s decode + book**, zero inconsistencies, book drains to 0 at end of day. See [docs/adapters/nasdaq_itch.md](docs/adapters/nasdaq_itch.md) |
 | Event loop and replay | Timer-driven `ReplayLoop` on a simulated clock and `LiveLoop` fed by a wait-free SPSC queue. `hte_replay` proves deterministic replay with an output fingerprint. See [docs/benchmarks/phase6.md](docs/benchmarks/phase6.md) |
+| Python research | Optional [nanobind module](docs/research.md) with exact financial types, batch replay, Parquet export, chronological splits and walk-forward validation |
 | Backtesting | `hte_backtest` replays one instrument with explicit queue, fee, slippage and latency assumptions. [Run and compare](docs/backtesting.md) |
 | Order management | Simulated execution, mandatory risk checks, kill switch, journal, reconciliation and per-currency accounting. See [architecture](docs/architecture.md#oms-risk-and-portfolio-includehteoms-phase-7). |
 | L2 book | Snapshot and delta reconstruction with an explicit validity state machine that fails closed; best bid/offer, depth, crossed-book detection |
@@ -122,6 +123,7 @@ ctest --preset debug
 |------------------|-------------------------------------------------|
 | `debug`          | Development                                     |
 | `release`        | Optimized build and benchmarks                  |
+| `research`       | [Offline Python setup and tests](docs/research.md) |
 | `relwithdebinfo` | Profiling (`-O2 -g -fno-omit-frame-pointer`)    |
 | `asan`           | AddressSanitizer + UndefinedBehaviorSanitizer   |
 | `tsan`           | ThreadSanitizer                                 |
@@ -149,6 +151,7 @@ ctest --preset conan-release
 | `HTE_SANITIZE` | empty | e.g. `address,undefined` or `thread` |
 | `HTE_NATIVE_ARCH` | OFF | `-march=native` / `-mcpu=native` |
 | `HTE_FETCH_DEPENDENCIES` | ON | Allow FetchContent fallback |
+| `HTE_BUILD_PYTHON` | OFF | Build the nanobind extension and Python module |
 | `HTE_BUILD_NETWORK` | ON | Live connectivity and recorder (Boost.Beast + OpenSSL) |
 | `HTE_ENABLE_NETWORK_TESTS` | OFF | Register the live Coinbase record-and-replay test |
 
@@ -200,6 +203,8 @@ include/hte/      public headers (core/, market/, events/, orderbook/, matching/
                   data/, adapters/, net/, itch/, oms/, backtest/)
 apps/             hte_alpaca_data, hte_market_recorder, hte_log_inspect, hte_itch_replay, hte_replay, hte_backtest
 src/              implementation
+python/           offline bindings, research utilities and pinned dependencies
+tests/python/     synthetic recording generator and Python integration tests
 tests/unit/       GoogleTest unit tests
 tests/fixtures/   Synthetic venue responses for offline tests
 benchmarks/       Google Benchmark microbenchmarks

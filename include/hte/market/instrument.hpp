@@ -48,6 +48,8 @@ struct InstrumentSpec {
     Quantity min_quantity;    ///< Minimum order quantity (>= 0).
     Amount min_notional;      ///< Minimum order notional in quote currency (>= 0; 0 = none).
     SessionType session{SessionType::ExchangeSessions};
+
+    bool operator==(const InstrumentSpec&) const = default;
 };
 
 /// An instrument registered with the engine.

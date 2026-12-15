@@ -10,10 +10,11 @@ LogEventSource::LogEventSource(std::vector<std::filesystem::path> files)
     : files_{std::move(files)} {}
 
 void LogEventSource::remember(const Instrument& instrument) {
-    const bool known = std::ranges::any_of(
-        instruments_, [&](const Instrument& i) { return i.id == instrument.id; });
-    if (!known) {
+    const auto known = std::ranges::find(instruments_, instrument.id, &Instrument::id);
+    if (known == instruments_.end()) {
         instruments_.push_back(instrument);
+    } else if (known->spec != instrument.spec) {
+        error_ = "conflicting instrument definitions";
     }
 }
 
@@ -54,9 +55,12 @@ std::optional<TimedEvent> LogEventSource::next() {
             return std::nullopt;
         }
         if (record.type == RecordType::Instrument) {
-            if (const auto instrument = decode_instrument(record.payload)) {
-                remember(*instrument);
+            const auto instrument = decode_instrument(record.payload);
+            if (!instrument || !instrument->id.is_valid() || !validate(instrument->spec)) {
+                error_ = "invalid instrument definition";
+                return std::nullopt;
             }
+            remember(*instrument);
             continue;
         }
         if (record.type != RecordType::NormalizedEvent) {

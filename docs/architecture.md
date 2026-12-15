@@ -381,9 +381,26 @@ marks inventory, tracks equity and returns a deterministic report.
 instrument. [Backtesting](backtesting.md) covers the execution model,
 limitations, report definitions and reproducibility checks.
 
-### Python (planned, Phase 10)
-- Python bindings (nanobind) expose the core for research.
-  Polars/DuckDB/Parquet handle datasets.
+### Python research (`python/`, Phase 10)
+
+- The optional nanobind module `_hte` links only `hte::core`. Python
+  exposes distinct fixed-point prices, quantities and amounts, explicit
+  notional rounding and normalized event batches. One caller owns each
+  sequential reader. It holds the GIL while building Python objects.
+  Invalid or conflicting instrument definitions fault normalized replay.
+- `hte.to_parquet` writes Arrow batches in file order with an explicit
+  schema, per-file ordinal, UTC nanoseconds and raw fixed-point integers.
+  The file is published only after clean EOF. Polars scans the resulting
+  dataset lazily. DuckDB summarizes it. Evaluation windows use receive
+  time, preserve equal-time groups and support gaps between partitions.
+- `hte.backtest` and `hte_backtest` share `backtest::run_recording`. The
+  binding copies any batch of scheduled limit intents before releasing
+  the GIL. C++ owns the session, consumes at most one intent per
+  actionable observation strictly after its availability timestamp and
+  applies the same risk, settlement and journal rules as Phase 8.
+  Parquet is a research output. Execution reads the original log.
+- [Research guide](research.md) covers setup, validation, examples and
+  limits on what the timing checks can establish.
 
 ## Threading model (Phase 6)
 
@@ -421,6 +438,9 @@ across CCDs ([benchmarks/phase6.md](benchmarks/phase6.md)).
 
 - `hte_core` (`hte::core`): primitives, instruments, events, books,
   matching engines, the event log, simulated OMS and backtesting. No third-party dependencies.
+- `_hte` and `hte.py` are built under `build/research/python` by the
+  `research` preset with `HTE_BUILD_PYTHON=ON` and networking disabled.
+- `hte_alpaca` (`hte::alpaca`) parses equity sessions and IEX data.
 - `hte_coinbase` (`hte::coinbase`): Coinbase protocol and normalization
   (simdjson).
 - `hte_net` (`hte::net`): TLS WebSocket and HTTPS clients (Boost.Beast and

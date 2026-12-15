@@ -8,6 +8,7 @@
 
 #include "hte/adapters/coinbase/coinbase_log_source.hpp"
 #include "hte/backtest/backtest.hpp"
+#include "hte/backtest/recording.hpp"
 #include "hte/data/log_event_source.hpp"
 
 #include <unistd.h>
@@ -326,6 +327,50 @@ TEST_F(Backtest, FractionalNotionalFeeRoundsUpOnce) {
     ASSERT_TRUE(result);
     EXPECT_EQ(result->fees, Amount::from_raw(1));
     EXPECT_EQ(result->net_pnl, Amount::from_raw(-2));
+}
+
+TEST_F(Backtest, ScheduledLimitsWaitForLaterReceiveTimeAndPassThroughRisk) {
+    const auto path = dir / "input";
+    auto writer = EventLogWriter::create(path, {kEventLogVersion, Timestamp{}, "test"});
+    ASSERT_TRUE(writer);
+    ASSERT_TRUE(writer->write_instrument({}, *registry.find(id)));
+    for (auto time : {1s, 1s, 2s, 3s}) {
+        ASSERT_TRUE(
+            writer->write_event(Timestamp{time}, time == 1s ? quote(time) : quote(time, 100, 101)));
+    }
+    ASSERT_TRUE(writer->close());
+    std::vector<ScheduledOrder> orders{{Timestamp{1s}, Side::Buy, p(102), q(1)},
+                                       {Timestamp{2s}, Side::Buy, p(102), q(2)},
+                                       {Timestamp{3s}, Side::Sell, p(99), q(1)}};
+    const auto result = run_recording(path, "X", Feed::Quote, q(1), dir / "j", orders);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->report.observations, 4U);
+    EXPECT_EQ(result->report.fills, 1U);
+    EXPECT_EQ(result->report.rejected, 1U);
+    EXPECT_EQ(result->report.position, q(1));
+    EXPECT_EQ(result->report.fees, Amount::from_raw(51'000'000));
+    EXPECT_EQ(result->report.cash, Amount::from_raw(9'897'949'000'000));
+    EXPECT_EQ(result->unused_orders, 1U);
+    std::swap(orders.front(), orders.back());
+    EXPECT_EQ(run_recording(path, "X", Feed::Quote, q(1), dir / "bad", orders),
+              std::unexpected(Error::InvalidConfig));
+    EXPECT_FALSE(std::filesystem::exists(dir / "bad"));
+}
+
+TEST_F(Backtest, RejectsInconsistentInstrumentMetadataEvenAfterMarketEvents) {
+    for (const auto tick : {p(0), p(2)}) {
+        const auto path = dir / std::to_string(tick.raw());
+        auto writer = EventLogWriter::create(path, {kEventLogVersion, Timestamp{}, "test"});
+        ASSERT_TRUE(writer);
+        auto inst = *registry.find(id);
+        ASSERT_TRUE(writer->write_instrument({}, inst));
+        ASSERT_TRUE(writer->write_event(Timestamp{1s}, quote(1s)));
+        inst.spec.tick_size = tick;
+        ASSERT_TRUE(writer->write_instrument(Timestamp{2s}, inst));
+        ASSERT_TRUE(writer->close());
+        EXPECT_EQ(run_recording(path, "X", Feed::Quote, q(1), path.string() + ".journal"),
+                  std::unexpected(Error::IncompleteInput));
+    }
 }
 
 TEST_F(Backtest, ReplaysNormalizedLogWithByteIdenticalReportsAndJournals) {

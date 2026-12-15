@@ -87,6 +87,7 @@ TEST(EventCodec, RoundTripsEveryEventType) {
 
 TEST(EventCodec, RejectsTruncatedUnknownAndTrailing) {
     const auto bytes = encode(sample_events()[0]);
+    ASSERT_FALSE(bytes.empty());
     for (std::size_t n = 0; n < bytes.size(); ++n) {
         EXPECT_EQ(decode_market_event(std::span{bytes}.first(n)).error(), CodecError::Truncated)
             << "length " << n;
@@ -98,7 +99,7 @@ TEST(EventCodec, RejectsTruncatedUnknownAndTrailing) {
     trailing.push_back(std::byte{0});
     EXPECT_EQ(decode_market_event(trailing).error(), CodecError::TrailingBytes);
     auto bad_enum = bytes;
-    bad_enum.back() = std::byte{9};  // aggressor out of range
+    bad_enum.at(bytes.size() - 1) = std::byte{9};  // aggressor out of range
     EXPECT_EQ(decode_market_event(bad_enum).error(), CodecError::InvalidValue);
 }
 

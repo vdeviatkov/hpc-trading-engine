@@ -25,6 +25,16 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "research",
+      "displayName": "Offline Python research",
+      "inherits": "release",
+      "cacheVariables": {
+        "HTE_BUILD_PYTHON": "ON",
+        "HTE_BUILD_NETWORK": "OFF",
+        "HTE_BUILD_BENCHMARKS": "OFF"
+      }
+    },
+    {
       "name": "relwithdebinfo",
       "displayName": "Release with debug info (profiling)",
       "inherits": "base",
@@ -57,6 +67,7 @@
   "buildPresets": [
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
+    { "name": "research", "configurePreset": "research" },
     { "name": "relwithdebinfo", "configurePreset": "relwithdebinfo" },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "tsan", "configurePreset": "tsan" }
@@ -70,6 +81,7 @@
     },
     { "name": "debug", "inherits": "base", "configurePreset": "debug" },
     { "name": "release", "inherits": "base", "configurePreset": "release" },
+    { "name": "research", "inherits": "base", "configurePreset": "research" },
     { "name": "relwithdebinfo", "inherits": "base", "configurePreset": "relwithdebinfo" },
     { "name": "asan", "inherits": "base", "configurePreset": "asan" },
     { "name": "tsan", "inherits": "base", "configurePreset": "tsan" }
